@@ -1,0 +1,305 @@
+/* ============================================================
+   SentryAI Overview. Every selector is scoped to .sentry-overview-shell
+   ============================================================ */
+.sentry-overview-shell{
+  /* tunable tokens */
+  --so-hue:214;
+  --so-blur:18px;
+  --so-panel-alpha:.30;
+  --so-border-alpha:.18;
+  --so-radius:24px;
+  --so-float:12px;
+  /* fixed tokens */
+  --so-ink:#fff;
+  --so-ink-2:rgb(255 255 255 / .80);
+  --so-ink-3:rgb(255 255 255 / .64);
+  --so-line:rgb(255 255 255 / .12);
+  --so-cta-ink:hsl(var(--so-hue) 42% 22%);
+  --so-risk-low:#3987e5;
+  --so-risk-medium:#c98500;
+  --so-risk-high:#d94a6a;
+  --so-series:#a9cdf5;
+  --so-ok:#4fe0a6;
+  --so-serif:"SO Cormorant","Cormorant Garamond",Garamond,"Times New Roman",serif;
+  --so-sans:"SO Poppins",Poppins,system-ui,-apple-system,"Segoe UI",sans-serif;
+
+  position:relative;
+  min-height:100vh;
+  overflow-x:clip;
+  color:var(--so-ink);
+  color-scheme:dark;
+  font:400 14px/1.5 var(--so-sans);
+  -webkit-font-smoothing:antialiased;
+  text-align:left;
+  background:
+    radial-gradient(900px 620px at 50% 42vh, hsl(var(--so-hue) 34% 48% / .55), transparent 70%),
+    radial-gradient(1100px 700px at 100% 120vh, hsl(var(--so-hue) 40% 46% / .45), transparent 70%),
+    linear-gradient(180deg, hsl(var(--so-hue) 36% 23%) 0, hsl(var(--so-hue) 30% 34%) 70vh, hsl(var(--so-hue) 33% 29%) 100%);
+}
+.sentry-overview-shell *,.sentry-overview-shell *::before,.sentry-overview-shell *::after{box-sizing:border-box}
+.sentry-overview-shell h1,.sentry-overview-shell h2,.sentry-overview-shell h3,.sentry-overview-shell p,.sentry-overview-shell ol,.sentry-overview-shell ul{margin:0;padding:0;color:inherit;letter-spacing:normal}
+.sentry-overview-shell ol,.sentry-overview-shell ul{list-style:none}
+.sentry-overview-shell button,.sentry-overview-shell select{font:inherit;color:inherit;background:none;border:0;margin:0;cursor:pointer;line-height:inherit;letter-spacing:normal;text-transform:none}
+.sentry-overview-shell button{padding:0}
+.sentry-overview-shell :focus-visible{outline:2px solid #cfe3ff;outline-offset:2px}
+.sentry-overview-shell [hidden]{display:none!important}
+
+/* ---------- frosted glass ----------
+   The blur lives on ::before so that popovers nested inside a glass
+   element can still blur the page behind them.                       */
+.sentry-overview-shell .so-glass{position:relative;isolation:isolate;border-radius:var(--so-radius)}
+.sentry-overview-shell .so-glass::before{
+  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+  background:linear-gradient(165deg,
+    hsl(var(--so-hue) 38% 20% / var(--so-panel-alpha)),
+    hsl(var(--so-hue) 46% 11% / var(--so-panel-alpha)));
+  border:1px solid rgb(255 255 255 / var(--so-border-alpha));
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / .08), 0 18px 40px -24px rgb(4 10 22 / .55);
+  -webkit-backdrop-filter:blur(var(--so-blur)) saturate(1.25);
+  backdrop-filter:blur(var(--so-blur)) saturate(1.25);
+}
+
+/* ---------- top island ---------- */
+.sentry-overview-shell .so-top{position:sticky;top:0;z-index:40;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;padding:18px 32px}
+.sentry-overview-shell .so-top::before{content:"";position:absolute;inset:0 0 -20px;z-index:-1;pointer-events:none;opacity:0;transition:opacity .2s;background:linear-gradient(hsl(var(--so-hue) 36% 22%) 55%,hsl(var(--so-hue) 36% 22% / .85) 70%,transparent)}
+.sentry-overview-shell .so-top.is-scrolled::before{opacity:1}
+.sentry-overview-shell .so-brand{justify-self:start;display:flex;align-items:center;gap:10px;white-space:nowrap;height:44px;padding:0 14px 0 4px;border-radius:999px;transition:background-color .2s}
+.sentry-overview-shell .so-brand b{font-weight:600;font-size:15px;letter-spacing:.01em}
+.sentry-overview-shell .so-brand span{color:var(--so-ink-3);font-size:12px}
+.sentry-overview-shell .so-island{border-radius:999px;display:flex;align-items:center;gap:4px;padding:5px;white-space:nowrap}
+.sentry-overview-shell .so-nav{height:36px;display:inline-flex;align-items:center;gap:6px;padding:0 14px;border-radius:999px;font-size:13px;color:var(--so-ink-2);transition:background-color .18s,color .18s}
+.sentry-overview-shell .so-nav:hover{background:rgb(255 255 255 / .10);color:#fff}
+.sentry-overview-shell .so-nav[aria-current="page"]{background:rgb(255 255 255 / .17);color:#fff;box-shadow:inset 0 0 0 1px rgb(255 255 255 / .22)}
+.sentry-overview-shell .so-build{display:flex;align-items:center;gap:2px;padding:0 2px 0 12px;margin:0 2px;border-radius:999px;background:rgb(255 255 255 / .09);box-shadow:inset 0 0 0 1px rgb(255 255 255 / .20)}
+.sentry-overview-shell .so-build-label{font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:#cfe3ff;margin-right:6px}
+.sentry-overview-shell .so-build .so-nav{color:#fff;font-weight:500;padding:0 11px}
+.sentry-overview-shell .so-build i{font-style:normal;color:var(--so-ink-3);font-size:11px}
+.sentry-overview-shell .so-top-right{justify-self:end;display:flex;align-items:center;gap:12px}
+.sentry-overview-shell .so-api{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--so-ink-2);white-space:nowrap;height:36px;padding:0 12px;border-radius:999px;transition:background-color .2s}
+.sentry-overview-shell .so-dot{width:7px;height:7px;border-radius:50%;background:var(--so-ok);animation:so-pulse 2.2s ease-out infinite}
+.sentry-overview-shell .so-circle{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;border:1px solid rgb(255 255 255 / .55);transition:background-color .18s}
+.sentry-overview-shell .so-circle:hover,.sentry-overview-shell .so-circle[aria-expanded="true"]{background:rgb(255 255 255 / .14)}
+.sentry-overview-shell .so-top.is-scrolled .so-brand,
+.sentry-overview-shell .so-top.is-scrolled .so-api{background:hsl(var(--so-hue) 45% 13% / .82)}
+.sentry-overview-shell .so-top.is-scrolled .so-island::before{background:hsl(var(--so-hue) 45% 13% / .78)}
+
+.sentry-overview-shell .so-menu-wrap{position:relative}
+.sentry-overview-shell .so-menu{position:absolute;top:calc(100% + 12px);right:0;min-width:200px;padding:6px;border-radius:16px;z-index:50}
+.sentry-overview-shell .so-menu::before{background:hsl(var(--so-hue) 42% 14% / .88)}
+.sentry-overview-shell .so-menu button:hover{background:rgb(255 255 255 / .11);color:#fff}
+.sentry-overview-shell .so-menu-head{padding:8px 12px 10px;border-bottom:1px solid var(--so-line);margin-bottom:4px;font-weight:500}
+.sentry-overview-shell .so-menu-head small{display:block;font-weight:400;font-size:11px;color:var(--so-ink-3)}
+
+/* ---------- dataset context strip ---------- */
+.sentry-overview-shell .so-context{z-index:5;margin:0 32px;padding:8px 8px 8px 20px;display:flex;align-items:center;gap:20px;border-radius:calc(var(--so-radius) * .85)}
+.sentry-overview-shell .so-field{display:flex;align-items:center;gap:10px;min-width:0}
+.sentry-overview-shell .so-field:first-child{flex:1.6}
+.sentry-overview-shell .so-field + .so-field{flex:1;border-left:1px solid var(--so-line);padding-left:20px}
+.sentry-overview-shell .so-field label{margin:0;font-size:10px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--so-ink-3);white-space:nowrap}
+.sentry-overview-shell .so-field select{flex:1;min-width:0;height:36px;padding:0 30px 0 12px;border-radius:10px;font-size:13px;appearance:none;text-overflow:ellipsis;
+  background:rgb(255 255 255 / .06) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fff' stroke-width='1.4'/%3E%3C/svg%3E") no-repeat right 12px center}
+.sentry-overview-shell .so-field select:disabled{cursor:not-allowed;color:var(--so-ink-3);background-image:none}
+.sentry-overview-shell .so-field select option{background:#1d2a3d;color:#fff}
+.sentry-overview-shell .so-context .so-circle{width:36px;height:36px;flex:none;margin-left:auto;font-size:18px;border-color:rgb(255 255 255 / .3)}
+
+/* ---------- hero ---------- */
+.sentry-overview-shell .so-hero{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr) minmax(250px,290px);grid-template-areas:"copy stage stats";gap:24px;align-items:center;padding:24px 32px 28px;min-height:calc(100vh - 150px)}
+.sentry-overview-shell .so-copy{grid-area:copy;align-self:center;position:relative;z-index:2}
+.sentry-overview-shell .so-title{font-family:var(--so-serif);font-weight:400;font-size:clamp(48px,5.4vw,82px);line-height:.94;letter-spacing:.02em;text-transform:uppercase;margin-bottom:40px}
+.sentry-overview-shell .so-title span{display:block}
+.sentry-overview-shell .so-title span:first-child{padding-left:.7em}
+
+.sentry-overview-shell .so-step{position:relative;display:grid;grid-template-columns:44px 1fr;column-gap:20px}
+.sentry-overview-shell .so-step:not(:last-child)::after{content:"";position:absolute;left:16px;top:38px;bottom:6px;width:1px;background:linear-gradient(rgb(255 255 255 / .45),rgb(255 255 255 / .08))}
+.sentry-overview-shell .so-step-head{grid-column:1 / -1;display:grid;grid-template-columns:44px 1fr;column-gap:20px;align-items:center;text-align:left;min-height:36px;color:var(--so-ink-3)}
+.sentry-overview-shell .so-step-head em{font:400 30px/1 var(--so-serif);font-style:normal;font-variant-numeric:lining-nums}
+.sentry-overview-shell .so-step-head span{font-size:15px}
+.sentry-overview-shell .so-step-head:hover,.sentry-overview-shell .so-step.is-open .so-step-head{color:#fff}
+.sentry-overview-shell .so-step-body{grid-column:2;display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .35s ease,visibility .35s}
+.sentry-overview-shell .so-step.is-open .so-step-body{grid-template-rows:1fr;visibility:visible}
+.sentry-overview-shell .so-step-body > div{overflow:hidden;min-height:0}
+.sentry-overview-shell .so-step-body p{padding-top:10px;max-width:270px;font-size:13px;font-weight:300;line-height:1.65;color:var(--so-ink-2)}
+.sentry-overview-shell .so-step{padding-bottom:22px}
+.sentry-overview-shell .so-step:last-child{padding-bottom:0}
+
+.sentry-overview-shell .so-pill{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 20px;border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap;transition:transform .18s,background-color .18s}
+.sentry-overview-shell .so-pill:hover{transform:translateY(-1px)}
+.sentry-overview-shell .so-pill-solid{background:#fff;color:var(--so-cta-ink);margin:16px 0 4px}
+.sentry-overview-shell .so-pill-line{border:1px solid rgb(255 255 255 / .45)}
+.sentry-overview-shell .so-pill-line:hover{background:rgb(255 255 255 / .12)}
+
+.sentry-overview-shell .so-stage{grid-area:stage;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.sentry-overview-shell .so-art{flex:1;position:relative;width:100%;min-height:340px}
+.sentry-overview-shell .so-float{position:absolute;inset:0 6% 18px;animation:so-float 7s ease-in-out infinite;filter:drop-shadow(0 30px 34px rgb(5 12 26 / .45))}
+.sentry-overview-shell .so-float img{display:block;width:100%;height:100%;object-fit:contain;max-width:none;
+  -webkit-mask-image:radial-gradient(ellipse 80% 80% at 50% 48%,#000 78%,transparent 100%);
+  mask-image:radial-gradient(ellipse 80% 80% at 50% 48%,#000 78%,transparent 100%)}
+.sentry-overview-shell .so-shadow{position:absolute;left:22%;right:22%;bottom:0;height:34px;border-radius:50%;background:radial-gradient(closest-side,rgb(6 14 30 / .55),transparent);animation:so-shadow 7s ease-in-out infinite}
+
+.sentry-overview-shell .so-scroll{position:relative;width:104px;height:104px;border-radius:50%;flex:none;background:rgb(255 255 255 / .07);border:1px solid rgb(255 255 255 / .16)}
+.sentry-overview-shell .so-scroll::before{content:"";position:absolute;inset:-12px;border-radius:50%;border:1px solid rgb(255 255 255 / .09)}
+.sentry-overview-shell .so-scroll svg{position:absolute;inset:0;width:100%;height:100%;fill:#fff}
+.sentry-overview-shell .so-scroll text{font:400 8.5px var(--so-sans);letter-spacing:.34em}
+.sentry-overview-shell .so-scroll:hover{background:rgb(255 255 255 / .15)}
+
+.sentry-overview-shell .so-stats{grid-area:stats;position:relative;z-index:2;display:flex;flex-direction:column;gap:14px}
+.sentry-overview-shell .so-tile{padding:20px 24px}
+.sentry-overview-shell .so-num{font:400 52px/1 var(--so-serif);font-variant-numeric:lining-nums;white-space:nowrap}
+.sentry-overview-shell .so-num sup{font-size:.42em;color:var(--so-ink-3);margin-left:3px;vertical-align:top;position:relative;top:.1em;line-height:1}
+.sentry-overview-shell .so-label{margin-top:8px;font-size:13px}
+.sentry-overview-shell .so-sub{font-size:12px;font-weight:300;color:var(--so-ink-3)}
+.sentry-overview-shell .so-records{display:grid;gap:16px}
+.sentry-overview-shell .so-records > div + div{border-top:1px solid var(--so-line);padding-top:16px}
+.sentry-overview-shell .so-records .so-num{font-size:40px}
+
+/* ---------- bento ---------- */
+.sentry-overview-shell .so-bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;padding:36px 32px 96px;scroll-margin-top:80px}
+.sentry-overview-shell .so-card{padding:24px 26px;min-width:0;display:flex;flex-direction:column}
+.sentry-overview-shell .so-span-7{grid-column:span 7}
+.sentry-overview-shell .so-span-5{grid-column:span 5}
+.sentry-overview-shell .so-span-12{grid-column:span 12}
+.sentry-overview-shell .so-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:20px}
+.sentry-overview-shell .so-card h2{font:500 25px/1.15 var(--so-serif);text-transform:uppercase;letter-spacing:.025em;font-variant-numeric:lining-nums}
+.sentry-overview-shell .so-card-head p{font-size:12px;font-weight:300;color:var(--so-ink-3);margin-top:4px}
+.sentry-overview-shell .so-card-body{flex:1;display:flex;flex-direction:column;min-width:0}
+.sentry-overview-shell .so-card-head .so-pill{height:32px;padding:0 14px;font-size:12px}
+
+.sentry-overview-shell .so-bars{position:relative;height:210px;margin:6px 0 0 28px}
+.sentry-overview-shell .so-gridline{position:absolute;left:0;right:0;height:1px;background:var(--so-line)}
+.sentry-overview-shell .so-gridline span{position:absolute;right:calc(100% + 10px);top:-9px;font-size:11px;color:var(--so-ink-3);font-variant-numeric:tabular-nums}
+.sentry-overview-shell .so-cols{position:absolute;inset:0;display:flex;align-items:flex-end;gap:2px}
+.sentry-overview-shell .so-col{flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;border-radius:4px 4px 0 0}
+.sentry-overview-shell .so-col i{display:block;width:100%;max-width:22px;border-radius:4px 4px 0 0;background:var(--so-series)}
+.sentry-overview-shell .so-col:hover,.sentry-overview-shell .so-col:focus-visible{background:rgb(255 255 255 / .09)}
+.sentry-overview-shell .so-xaxis{display:flex;justify-content:space-between;margin:8px 0 0 28px;font-size:11px;color:var(--so-ink-3)}
+
+.sentry-overview-shell .so-donut-wrap{flex:1;display:flex;align-items:center;justify-content:center;gap:32px;flex-wrap:wrap}
+.sentry-overview-shell .so-donut{position:relative;width:196px;height:196px}
+.sentry-overview-shell .so-donut svg{width:100%;height:100%;transform:rotate(-90deg)}
+.sentry-overview-shell .so-donut circle{fill:none;stroke-width:20}
+.sentry-overview-shell .so-donut circle[data-tip]:hover{stroke-width:24}
+.sentry-overview-shell .so-donut-center{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.sentry-overview-shell .so-donut-center .so-num{font-size:46px}
+.sentry-overview-shell .so-legend{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:12px;color:var(--so-ink-2)}
+.sentry-overview-shell .so-legend.is-column{flex-direction:column}
+.sentry-overview-shell .so-legend li{display:flex;align-items:center;gap:8px}
+.sentry-overview-shell .so-legend b{font-weight:500;color:#fff;margin-left:auto;padding-left:10px;font-variant-numeric:tabular-nums}
+.sentry-overview-shell .so-key{width:10px;height:10px;border-radius:3px;flex:none}
+
+.sentry-overview-shell .so-hrows{display:grid;gap:14px;margin:16px 0}
+.sentry-overview-shell .so-hrow{display:grid;grid-template-columns:minmax(0,190px) 1fr 32px;align-items:center;gap:14px;font-size:12px}
+.sentry-overview-shell .so-hrow > span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--so-ink-2)}
+.sentry-overview-shell .so-hrow > span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.sentry-overview-shell .so-track{display:flex;gap:2px;height:14px}
+.sentry-overview-shell .so-track i{display:block;height:100%;min-width:3px}
+.sentry-overview-shell .so-track i:last-child{border-radius:0 4px 4px 0}
+.sentry-overview-shell .so-track i:hover{filter:brightness(1.2)}
+.sentry-overview-shell .so-toggle{align-self:flex-start;margin-top:auto;font-size:12px;color:#cfe3ff;padding:6px 0}
+.sentry-overview-shell .so-table-wrap{overflow-x:auto}
+.sentry-overview-shell table{width:100%;border-collapse:collapse;margin:8px 0 0;font-size:12px;background:none;color:inherit}
+.sentry-overview-shell th,.sentry-overview-shell td{padding:9px 10px;border:0;border-bottom:1px solid var(--so-line);text-align:right;background:none;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sentry-overview-shell th{font-weight:500;font-size:11px;color:var(--so-ink-3)}
+.sentry-overview-shell th:first-child,.sentry-overview-shell td:first-child{text-align:left;padding-left:0}
+
+.sentry-overview-shell .so-empty{flex:1;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:24px;border-radius:calc(var(--so-radius) * .6);border:1px dashed rgb(255 255 255 / .22);background:rgb(255 255 255 / .035)}
+.sentry-overview-shell .so-empty svg{width:34px;height:34px;opacity:.7;margin-bottom:4px}
+.sentry-overview-shell .so-empty strong{font-weight:500;font-size:14px}
+.sentry-overview-shell .so-empty p{max-width:340px;font-size:12px;font-weight:300;color:var(--so-ink-3)}
+
+.sentry-overview-shell .so-compare th:first-child,.sentry-overview-shell .so-compare td:first-child{padding-left:12px}
+.sentry-overview-shell .so-compare td{padding-top:14px;padding-bottom:14px;font-size:13px}
+.sentry-overview-shell .so-compare tr.is-active td{background:rgb(255 255 255 / .08)}
+.sentry-overview-shell .so-compare td button{font-size:13px;font-weight:500;text-align:left}
+.sentry-overview-shell .so-badge{display:inline-block;margin-left:10px;padding:1px 9px;border-radius:999px;border:1px solid rgb(255 255 255 / .4);font-size:10px;font-weight:500}
+.sentry-overview-shell .so-meter{display:inline-block;width:120px;height:6px;margin-right:12px;border-radius:4px;background:rgb(255 255 255 / .12);vertical-align:middle;overflow:hidden}
+.sentry-overview-shell .so-meter i{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--so-series)}
+
+/* ---------- tooltip ---------- */
+.sentry-overview-shell .so-tip{position:fixed;z-index:80;pointer-events:none;padding:6px 10px;border-radius:8px;font-size:12px;white-space:nowrap;background:hsl(var(--so-hue) 48% 9% / .96);border:1px solid rgb(255 255 255 / .22)}
+
+/* ---------- motion ---------- */
+@keyframes so-float{0%,100%{transform:translateY(0)}50%{transform:translateY(calc(var(--so-float) * -1))}}
+@keyframes so-shadow{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(.9);opacity:.65}}
+@keyframes so-pulse{0%{box-shadow:0 0 0 0 rgb(79 224 166 / .6)}80%,100%{box-shadow:0 0 0 8px rgb(79 224 166 / 0)}}
+
+/* ---------- responsive ---------- */
+@media (max-width:1220px){
+  .sentry-overview-shell .so-top{grid-template-columns:1fr auto;row-gap:10px}
+  .sentry-overview-shell .so-island{grid-column:1 / -1;grid-row:2;justify-self:center}
+  .sentry-overview-shell .so-top-right{grid-column:2;grid-row:1}
+}
+@media (max-width:1080px){
+  .sentry-overview-shell .so-hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"stage stage" "copy stats";align-items:start;min-height:0}
+  .sentry-overview-shell .so-art{height:480px;flex:none}
+  .sentry-overview-shell .so-stage{gap:28px;padding-bottom:20px}
+  .sentry-overview-shell .so-context{flex-wrap:wrap}
+  .sentry-overview-shell .so-field:first-child{flex:1 1 100%}
+  .sentry-overview-shell .so-field + .so-field{border-left:0;padding-left:0}
+  .sentry-overview-shell .so-span-7,.sentry-overview-shell .so-span-5{grid-column:span 12}
+}
+@media (max-width:720px){
+  .sentry-overview-shell .so-top{position:relative;padding:12px 16px}
+  .sentry-overview-shell .so-brand span,.sentry-overview-shell .so-build-label,.sentry-overview-shell .so-build i{display:none}
+  .sentry-overview-shell .so-island{flex-wrap:wrap;justify-content:center;border-radius:22px;max-width:100%}
+  .sentry-overview-shell .so-build{padding-left:2px}
+  .sentry-overview-shell .so-island .so-menu{right:0}
+  .sentry-overview-shell .so-context{margin:0 16px;padding:10px 12px;gap:8px}
+  .sentry-overview-shell .so-field,.sentry-overview-shell .so-field + .so-field{flex:1 1 100%}
+  .sentry-overview-shell .so-field label{width:84px}
+  .sentry-overview-shell .so-hero{grid-template-columns:minmax(0,1fr);grid-template-areas:"copy" "stage" "stats";padding:28px 16px}
+  .sentry-overview-shell .so-art{height:320px;min-height:0}
+  .sentry-overview-shell .so-float{inset:0 0 18px}
+  .sentry-overview-shell .so-bento{padding:16px 16px 96px}
+  .sentry-overview-shell .so-card{padding:20px 18px}
+  .sentry-overview-shell .so-hrow{grid-template-columns:minmax(0,110px) 1fr 28px;gap:8px}
+  .sentry-overview-shell .so-meter{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  .sentry-overview-shell *{animation:none!important;transition:none!important}
+}
+
+/* ============================================================
+   App integration: real links, live states and shared components
+   ============================================================ */
+.sentry-overview-shell .so-skip{position:fixed;left:16px;top:12px;z-index:90;padding:8px 12px;border-radius:8px;background:#fff;color:var(--so-cta-ink);transform:translateY(-200%)}
+.sentry-overview-shell .so-skip:focus{transform:none}
+.sentry-overview-shell .so-menu a,.sentry-overview-shell .so-menu button{display:block;width:100%;text-align:left;padding:8px 12px;border-radius:10px;font-size:13px;color:var(--so-ink-2)}
+.sentry-overview-shell .so-menu a:hover{background:rgb(255 255 255 / .11);color:#fff}
+.sentry-overview-shell .so-menu-head{overflow-wrap:anywhere}
+.sentry-overview-shell .so-api[data-health="offline"] .so-dot{background:var(--so-risk-high);animation:none}
+.sentry-overview-shell .so-api[data-health="checking"] .so-dot{background:var(--so-ink-3);animation:none}
+.sentry-overview-shell .so-context-note{margin:8px 32px 0;padding:0 20px;font-size:12px;color:var(--so-ink-2);overflow-wrap:anywhere}
+.sentry-overview-shell .so-context-note.is-error{color:#ffc2d0}
+
+.sentry-overview-shell a.so-pill{text-decoration:none}
+.sentry-overview-shell .so-empty a{margin-top:8px}
+
+.sentry-overview-shell .so-col i.has-value{min-height:2px}
+.sentry-overview-shell .so-xaxis.is-single{justify-content:center}
+.sentry-overview-shell .so-scroll-y{max-height:360px;overflow:auto}
+.sentry-overview-shell .so-shap .so-hrow{grid-template-columns:minmax(0,170px) 1fr 52px}
+.sentry-overview-shell .so-shap .so-track i{background:var(--so-series)}
+/* SMART names differ only at the end, so wrap them instead of truncating */
+.sentry-overview-shell .so-shap .so-hrow > span:first-child{white-space:normal;line-height:1.35}
+.sentry-overview-shell .so-shap td{white-space:normal;overflow-wrap:anywhere}
+
+/* loading, error and empty states shared with the rest of the app */
+.sentry-overview-shell .so-state{margin:24px 32px}
+.sentry-overview-shell .state-view{min-height:50vh;color:var(--so-ink-2);background:none;border:0;box-shadow:none}
+.sentry-overview-shell .state-view h3,.sentry-overview-shell .state-view svg{color:#fff}
+.sentry-overview-shell .state-view .button-primary{color:var(--so-cta-ink);background:#fff;border-radius:999px;padding-inline:20px}
+.sentry-overview-shell .error-banner{color:#ffe3e9;background:rgb(217 74 106 / .22);border-color:rgb(255 194 208 / .45)}
+
+/* remove-dataset dialog */
+.sentry-overview-shell .dataset-dialog{color:#fff;background:hsl(var(--so-hue) 42% 16%);border-color:rgb(255 255 255 / .22);border-radius:var(--so-radius)}
+.sentry-overview-shell .dataset-dialog::backdrop{background:rgb(6 14 30 / .6)}
+.sentry-overview-shell .dataset-dialog p{color:var(--so-ink-2)}
+.sentry-overview-shell .dataset-dialog .button-primary{color:#fff;background:#b83253;border-radius:999px;padding:8px 16px}
+.sentry-overview-shell .dataset-dialog .button-secondary{color:#fff;background:none;border:1px solid rgb(255 255 255 / .45);border-radius:999px;padding:8px 16px}
+
+@media (max-width:720px){
+  .sentry-overview-shell .so-api span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .sentry-overview-shell .so-context-note{margin:8px 16px 0;padding:0}
+  .sentry-overview-shell .so-state{margin:16px}
+  .sentry-overview-shell .so-shap .so-hrow{grid-template-columns:minmax(0,120px) 1fr 48px}
+}
