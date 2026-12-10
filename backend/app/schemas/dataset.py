@@ -51,6 +51,11 @@ class DatasetResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     latest_processing_run: Optional[ProcessingRunResponse] = None
+    training_run_count: int = 0
+    latest_training_status: Optional[str] = None
+    latest_training_at: Optional[datetime] = None
+    saved_algorithms: List[str] = []
+    reused_dataset: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -62,6 +67,8 @@ class DatasetPreviewResponse(BaseModel):
     columns: List[str]
     rows: List[Dict[str, Any]]
     total_preview_rows: int
+    offset: int = 0
+    has_more: bool = False
 
 
 class SelectSheetRequest(BaseModel):
@@ -69,7 +76,7 @@ class SelectSheetRequest(BaseModel):
 
 
 class PreprocessConfigRequest(BaseModel):
-    missing_strategy: str = Field(default="causal_ffill", pattern="^(causal_ffill|median|zero|drop_rows)$")
+    missing_strategy: str = Field(default="median", pattern="^(causal_ffill|median|zero|drop_rows)$")
     missing_threshold: float = Field(default=0.60, ge=0.1, le=0.95)
     drop_duplicates: bool = True
     selected_sheet: Optional[str] = None

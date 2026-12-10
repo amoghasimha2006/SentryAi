@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
-from app.db.models import Alert, User
+from app.api.result_scope import ResultScope, get_result_scope
+from app.db.models import Alert, Prediction, User
 from app.db.session import get_db
 from app.schemas.alert import AlertResolveRequest, AlertResponse
 
@@ -18,10 +19,13 @@ router = APIRouter(prefix="/alerts", tags=["Alerts"])
 def list_alerts(
     status_filter: Optional[str] = Query(default=None),
     risk_category: Optional[str] = Query(default=None),
+    scope: ResultScope = Depends(get_result_scope),
     _current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     q = db.query(Alert)
+    if scope.dataset:
+        q = scope.predictions(q.join(Prediction, Alert.prediction_id == Prediction.id))
     if status_filter in {"active", "acknowledged", "resolved"}:
         q = q.filter(Alert.status == status_filter)
     if risk_category in {"LOW", "MEDIUM", "HIGH"}:

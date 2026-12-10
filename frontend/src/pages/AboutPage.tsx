@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { Link } from 'react-router-dom';
 
 export const AboutPage: React.FC = () => {
   const sections = [
@@ -13,7 +13,7 @@ export const AboutPage: React.FC = () => {
     },
     {
       title: 'How Backblaze Datasets & Preprocessing Work',
-      body: 'SentryAI ingests historical Backblaze Hard Drive Stats CSVs, validates schemas, deduplicates (serial_number, date) pairs, drops high-missingness or constant columns, applies strictly causal per-drive forward-fill (never backward-fill), computes lag deltas and rolling means, and removes any post-failure records.',
+      body: 'SentryAI validates historical Backblaze telemetry and deduplicates daily drive observations. Chronologically ordered inputs support past-only rolling SMART features. Missing-value statistics and feature selection are fitted to the training cohort.',
     },
     {
       title: 'Avoiding Data Leakage',
@@ -21,33 +21,30 @@ export const AboutPage: React.FC = () => {
     },
     {
       title: 'Why LightGBM & Random Forest Comparison',
-      body: 'LightGBM handles large tabular SMART datasets efficiently, captures non-linear attribute interactions, and supports class imbalance weighting (scale_pos_weight). Random Forest serves as a bagging baseline. Models are compared on PR-AUC, Failure-Class Recall, Precision, ROC-AUC, and False-Alarm Rate.',
+      body: 'LightGBM and Random Forest both use class weighting. Compare them on average precision, failure recall, precision, ROC-AUC, and false-positive rate alongside the majority-class accuracy baseline.',
     },
     {
-      title: 'What Failure Probability Means & System Limitations',
-      body: 'A predicted failure probability (scaled 0–100) estimates relative risk within the configured historical lookahead horizon—it is NOT a guaranteed failure date. Furthermore, SentryAI analyzes uploaded historical CSV datasets and does not monitor live physical drives unless hardware telemetry integration is connected.',
+      title: 'How to interpret a risk score',
+      body: 'The 0–100 score ranks relative risk within the selected prediction horizon. SentryAI analyzes historical drive observations. The score is uncalibrated and can inform maintenance alongside hardware inspection.',
     },
   ];
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-          <ShieldAlert className="w-6 h-6 text-cyan-400" />
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-white">About SentryAI</h1>
-          <p className="text-sm text-slate-400">Architecture, Machine Learning Methodology &amp; Transparency</p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {sections.map((s) => (
-          <div key={s.title} className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-2">
-            <h2 className="text-sm font-semibold text-cyan-300">{s.title}</h2>
-            <p className="text-xs text-slate-300 leading-relaxed">{s.body}</p>
-          </div>
-        ))}
+    <div className="page about-page">
+      <header className="page-header"><div><h1>About SentryAI</h1><p>How historical drive observations become explainable maintenance recommendations.</p></div></header>
+      <div className="about-layout">
+        <aside className="about-guide surface p-5">
+          <h2 className="text-base font-semibold">Work through the demo</h2>
+          <ol className="mt-3 space-y-3 text-sm">
+            <li><Link className="text-blue-700 hover:underline" to="/datasets">Prepare a dataset</Link></li>
+            <li><Link className="text-blue-700 hover:underline" to="/training">Train the two models</Link></li>
+            <li><Link className="text-blue-700 hover:underline" to="/performance">Compare evaluation results</Link></li>
+            <li><Link className="text-blue-700 hover:underline" to="/monitoring">Inspect a drive</Link></li>
+          </ol>
+        </aside>
+        <article className="surface about-article">
+          {sections.map(section => <section key={section.title}><h2>{section.title}</h2><p>{section.body}</p></section>)}
+        </article>
       </div>
     </div>
   );

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from pathlib import Path
+import shutil
 from typing import Any, Dict, List, Optional, Tuple
 import zipfile
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.csv as arrow_csv
 
 from app.ml.memory import estimate_dataset_memory
 
@@ -55,14 +60,14 @@ def extract_zip_safely(zip_path: Path, extract_dir: Path) -> List[str]:
 
     extract_dir.mkdir(parents=True, exist_ok=True)
     extract_root = extract_dir.resolve()
-    extracted_csvs: List[str] = []
+    byte_budget = min(int(shutil.disk_usage(extract_root).free * 0.6), 40 * 1024**3)
+    members: dict[Path, zipfile.ZipInfo] = {}
 
     with zipfile.ZipFile(zip_path, "r") as zf:
-        bad_member = zf.testzip()
-        if bad_member is not None:
-            raise ValueError(f"Corrupted ZIP archive '{zip_path.name}' (failed CRC check on '{bad_member}').")
-
-        for info in zf.infolist():
+        entries = zf.infolist()
+        if len(entries) > 10_000:
+            raise ValueError("Split the ZIP archive into smaller batches of fewer than 10,000 files.")
+        for info in entries:
             # Skip directories and macOS resource fork metadata
             if info.is_dir():
                 continue
@@ -77,34 +82,50 @@ def extract_zip_safely(zip_path: Path, extract_dir: Path) -> List[str]:
 
             # Zip-Slip path traversal protection
             target_path = (extract_root / member_name).resolve()
-            if not str(target_path).startswith(str(extract_root)):
+            if target_path == extract_root or not target_path.is_relative_to(extract_root):
                 raise ValueError(f"Security error: illegal path traversal entry '{member_name}' in ZIP archive.")
 
             lower_name = target_path.name.lower()
             if lower_name.endswith(".csv") or lower_name.endswith(".csv.gz"):
-                target_path.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info, "r") as src, open(target_path, "wb") as dst:
-                    while True:
-                        buf = src.read(1024 * 1024)
-                        if not buf:
-                            break
-                        dst.write(buf)
-                extracted_csvs.append(str(target_path))
+                byte_budget -= info.file_size
+                if byte_budget < 0:
+                    raise ValueError("The extracted CSV files would exceed the available disk budget.")
+                if target_path in members:
+                    raise ValueError(f"ZIP archive contains duplicate CSV path '{member_name}'.")
+                members[target_path] = info
 
-    if not extracted_csvs:
-        raise ValueError(
-            f"ZIP archive '{zip_path.name}' does not contain any .csv or .csv.gz files."
-        )
+        if not members:
+            raise ValueError(f"ZIP archive '{zip_path.name}' does not contain any .csv or .csv.gz files.")
 
-    extracted_csvs.sort()
-    return extracted_csvs
+        def extract(target_path: Path) -> None:
+            info = members[target_path]
+            remaining = info.file_size
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, target_path.open("xb") as dst:
+                while chunk := src.read(1024 * 1024):
+                    remaining -= len(chunk)
+                    if remaining < 0:
+                        raise ValueError(f"ZIP entry '{info.filename}' exceeds its declared size.")
+                    dst.write(chunk)
+            if remaining:
+                raise ValueError(f"ZIP entry '{info.filename}' is incomplete.")
+
+        # Member validation and the total disk budget are checked before any worker writes.
+        pool = ThreadPoolExecutor(max_workers=min(len(members), 4))
+        try:
+            for _ in pool.map(extract, members):
+                pass
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    return sorted(str(path) for path in members)
 
 
 def get_excel_sheet_names(excel_path: Path) -> List[str]:
     suffix = excel_path.suffix.lower()
     engine = "openpyxl" if suffix == ".xlsx" else "xlrd"
-    xl = pd.ExcelFile(excel_path, engine=engine)
-    return [str(s) for s in xl.sheet_names]
+    with pd.ExcelFile(excel_path, engine=engine) as workbook:
+        return [str(s) for s in workbook.sheet_names]
 
 
 def read_tabular_file(
@@ -224,16 +245,40 @@ def _classify_column_role(col_name: str, series: pd.Series) -> str:
     return "categorical"
 
 
+def _csv_drive_counts(path: Path) -> tuple[int, int, set[str], set[str]]:
+    """Scan only the two fleet columns, without loading the SMART matrix."""
+    total_rows = failed_rows = 0
+    all_drives: set[str] = set()
+    failed_drives: set[str] = set()
+    options = arrow_csv.ConvertOptions(
+        include_columns=["serial_number", "failure"],
+        column_types={"serial_number": pa.string(), "failure": pa.float64()},
+        strings_can_be_null=True,
+    )
+    options.null_values = [*options.null_values, "<NA>", "None"]
+    with arrow_csv.open_csv(
+        str(path), read_options=arrow_csv.ReadOptions(block_size=4 * 1024**2),
+        parse_options=arrow_csv.ParseOptions(newlines_in_values=True), convert_options=options,
+    ) as batches:
+        for batch in batches:
+            serials = pc.utf8_trim_whitespace(batch[0])
+            failures = pc.equal(batch[1], 1)
+            total_rows += batch.num_rows
+            failed_rows += pc.sum(failures).as_py() or 0
+            all_drives.update(pc.drop_null(pc.unique(serials)).to_pylist())
+            failed_drives.update(pc.drop_null(pc.unique(pc.filter(serials, failures))).to_pylist())
+    return total_rows, failed_rows, all_drives, failed_drives
+
+
 def inspect_dataset_files(
     file_paths: List[str],
     selected_sheet: Optional[str] = None,
-    max_inspect_rows: int = 100_000,
+    max_inspect_rows: int = 10_000,
 ) -> Dict[str, Any]:
     """
     Inspect uploaded CSV / Excel / extracted ZIP CSVs in a memory-efficient manner.
-    - Detailed 183-column profile is computed on up to `max_inspect_rows` streamed chunks.
-    - Exact total rows, failed drives, and unique drives are counted across ALL files using
-      a minimal 2-column (`serial_number`, `failure`) chunked scan (<20 MB RAM even for 25M+ rows).
+    - Detailed column profiles use up to `max_inspect_rows` records.
+    - Exact row and drive totals use a projected scan across all files.
     """
     inspected_rows = 0
     missing_values_total = 0
@@ -245,16 +290,20 @@ def inspect_dataset_files(
     sample_df: Optional[pd.DataFrame] = None
     all_columns: List[str] = []
 
-    stop_detailed = False
+    first_workbook: Optional[pd.DataFrame] = None
     for p_str in file_paths:
-        if stop_detailed:
+        remaining = max_inspect_rows - inspected_rows
+        if remaining <= 0:
             break
         p = Path(p_str)
         suffix = p.suffix.lower()
         if suffix in {".xlsx", ".xls"}:
-            chunks = [read_tabular_file(p, selected_sheet=selected_sheet)]
+            workbook = read_tabular_file(p, selected_sheet=selected_sheet)
+            if p_str == file_paths[0]:
+                first_workbook = workbook
+            chunks = [workbook.head(remaining)]
         else:
-            chunks = pd.read_csv(p, low_memory=False, chunksize=50_000)
+            chunks = pd.read_csv(p, low_memory=False, nrows=remaining, chunksize=min(50_000, remaining))
 
         for chunk in chunks:
             chunk.columns = [str(c).strip() for c in chunk.columns]
@@ -280,10 +329,6 @@ def inspect_dataset_files(
             else:
                 duplicate_rows_total += int(chunk.duplicated().sum())
 
-            if inspected_rows >= max_inspect_rows:
-                stop_detailed = True
-                break
-
     if sample_df is None:
         raise ValueError("Uploaded dataset is empty.")
 
@@ -294,36 +339,42 @@ def inspect_dataset_files(
     failed_drives_set: set[str] = set()
     all_drives_set: set[str] = set()
 
-    if len(file_paths) == 1 and Path(file_paths[0]).suffix.lower() in {".xlsx", ".xls"}:
-        full_df = read_tabular_file(Path(file_paths[0]), selected_sheet=selected_sheet)
-        total_rows = len(full_df)
-        if "serial_number" in full_df.columns:
-            serials = full_df["serial_number"].dropna().astype(str).str.strip()
-            all_drives_set.update(serials.tolist())
-            if "failure" in full_df.columns:
-                f_vals = pd.to_numeric(full_df["failure"], errors="coerce").fillna(0)
-                fail_mask = f_vals == 1
-                failed_rows = int(fail_mask.sum())
-                failed_drives_set.update(serials[fail_mask].tolist())
-    else:
-        scan_cols = [c for c in ["serial_number", "failure"] if c in col_set]
-        for p_str in file_paths:
-            p = Path(p_str)
-            if scan_cols:
-                for ch in pd.read_csv(p, usecols=lambda c: str(c).strip() in scan_cols, chunksize=100_000, low_memory=False):
-                    ch.columns = [str(c).strip() for c in ch.columns]
-                    total_rows += len(ch)
-                    if "serial_number" in ch.columns:
-                        serials = ch["serial_number"].dropna().astype(str).str.strip()
-                        all_drives_set.update(serials.tolist())
-                        if "failure" in ch.columns:
-                            f_vals = pd.to_numeric(ch["failure"], errors="coerce").fillna(0)
-                            fail_mask = f_vals == 1
-                            failed_rows += int(fail_mask.sum())
-                            failed_drives_set.update(serials[fail_mask].tolist())
+    scan_cols = {"serial_number", "failure"} & col_set
+    for number, p_str in enumerate(file_paths):
+        p = Path(p_str)
+        if p.suffix.lower() in {".xlsx", ".xls"}:
+            workbook = first_workbook if number == 0 else read_tabular_file(p, selected_sheet=selected_sheet)
+            chunks = [workbook]
+        elif scan_cols:
+            try:
+                rows, failures, serials, failed_serials = _csv_drive_counts(p)
+            except (pa.ArrowInvalid, pa.ArrowNotImplementedError, KeyError):
+                # Keep the permissive parser for nonstandard headers or failure labels.
+                chunks = pd.read_csv(
+                    p, usecols=lambda name: str(name).strip() in scan_cols,
+                    dtype=str, chunksize=100_000, low_memory=False,
+                )
             else:
-                with open(p, "rb") as f:
-                    total_rows += max(0, sum(1 for _ in f) - 1)
+                total_rows += rows
+                failed_rows += failures
+                all_drives_set.update(serials)
+                failed_drives_set.update(failed_serials)
+                continue
+        else:
+            with p.open("rb") as source:
+                total_rows += max(0, sum(1 for _ in source) - 1)
+            continue
+
+        for chunk in chunks:
+            chunk.columns = [str(c).strip() for c in chunk.columns]
+            total_rows += len(chunk)
+            if "serial_number" in chunk.columns:
+                serials = chunk["serial_number"].dropna().astype(str).str.strip()
+                all_drives_set.update(serials.tolist())
+                if "failure" in chunk.columns:
+                    failure_mask = pd.to_numeric(chunk["failure"], errors="coerce") == 1
+                    failed_rows += int(failure_mask.sum())
+                    failed_drives_set.update(serials[failure_mask].tolist())
 
     smart_detected = [c for c in all_columns if c.lower().startswith("smart_")]
     known_bb_detected = sorted(col_set & (BACKBLAZE_KNOWN_COLUMNS | BACKBLAZE_KEY_SMART_COLUMNS))

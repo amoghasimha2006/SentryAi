@@ -1,14 +1,21 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, Play, Upload } from 'lucide-react';
+import React, { useState } from 'react';
+import { CheckCircle2, Cpu, Play } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { Dataset, ModelVersion, TrainingRun } from '../types';
-import { ErrorBanner, LoadingState } from '../components/StateViews';
+import { useResultScope } from '../context/ResultScope';
+import { Link } from 'react-router-dom';
+import { TrainingRun } from '../types';
+import { ErrorBanner } from '../components/StateViews';
+import { trainingDataWarning } from '../trainingEligibility';
+import { averagePrecision } from '../modelMetrics';
 
 export const TrainingPage: React.FC = () => {
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [runs, setRuns] = useState<TrainingRun[]>([]);
-  const [versions, setVersions] = useState<ModelVersion[]>([]);
-  const [datasetId, setDatasetId] = useState<number | ''>('');
+  const scope = useResultScope();
+  const { dataset, runs, run } = scope;
+  const datasetId = dataset?.id;
+  const versions = [run?.lgbm_model, run?.rf_model].filter(model => model != null);
+  const [force, setForce] = useState(false);
+  const [notice, setNotice] = useState('');
+  const pct = (value?: number | null) => value == null ? 'Unavailable' : (100 * value).toFixed(2) + '%';
   const [horizonDays, setHorizonDays] = useState(14);
   const [valRatio, setValRatio] = useState(0.2);
   const [sampleMode, setSampleMode] = useState<string>('500000');
@@ -16,48 +23,19 @@ export const TrainingPage: React.FC = () => {
   const [lgbmTrees, setLgbmTrees] = useState(200);
   const [rfTrees, setRfTrees] = useState(150);
   const [autoActivate, setAutoActivate] = useState(true);
-  const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
-
-  const loadAll = async () => {
-    try {
-      const [dsList, runList, verList] = await Promise.all([
-        apiRequest<Dataset[]>('/datasets'),
-        apiRequest<TrainingRun[]>('/models/training-runs'),
-        apiRequest<ModelVersion[]>('/models/versions'),
-      ]);
-      const ready = dsList.filter((d) => d.status === 'preprocessed');
-      setDatasets(ready);
-      if (!datasetId && ready.length > 0) setDatasetId(ready[0].id);
-      setRuns(runList);
-      setVersions(verList);
-      setError('');
-    } catch (err: any) {
-      setError(err.message || 'Failed to load training workspace.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadAll();
-  }, []);
-
-  useEffect(() => {
-    const active = runs.some((r) => r.status === 'queued' || r.status === 'running');
-    if (!active) return;
-    const id = setInterval(loadAll, 1500);
-    return () => clearInterval(id);
-  }, [runs]);
+  const eligibilityWarning = trainingDataWarning(dataset?.latest_processing_run, horizonDays);
 
   const handleStartTraining = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!datasetId) {
+    if (eligibilityWarning) return;
+    if (!datasetId || dataset?.status !== 'preprocessed') {
       setError('Select a preprocessed dataset first.');
       return;
     }
     setStarting(true);
+    setNotice('');
     setError('');
     try {
       const maxRows =
@@ -67,10 +45,11 @@ export const TrainingPage: React.FC = () => {
           ? customSampleSize
           : Number(sampleMode);
 
-      await apiRequest('/models/train', {
+      const result = await apiRequest<TrainingRun>('/models/train', {
         method: 'POST',
         body: JSON.stringify({
           dataset_id: datasetId,
+          force_retrain: force,
           prediction_horizon_days: horizonDays,
           validation_split_ratio: valRatio,
           max_training_rows: maxRows,
@@ -80,7 +59,9 @@ export const TrainingPage: React.FC = () => {
           run_predictions_after: true,
         }),
       });
-      await loadAll();
+      scope.selectRun(datasetId, result.id);
+      scope.refresh();
+      if (result.cache_hit) setNotice('Loaded existing training results. No retraining was required.');
     } catch (err: any) {
       setError(err.message || 'Failed to start training.');
     } finally {
@@ -91,63 +72,42 @@ export const TrainingPage: React.FC = () => {
   const handleActivate = async (modelId: number) => {
     try {
       await apiRequest(`/models/versions/${modelId}/activate`, { method: 'POST' });
-      await loadAll();
+      scope.refresh();
     } catch (err: any) {
       setError(err.message || 'Failed to activate model version.');
     }
   };
 
-  const handleImportModel = async (file: File) => {
-    setError('');
-    const form = new FormData();
-    form.append('file', file);
-    try {
-      await apiRequest('/models/import?activate=true', { method: 'POST', body: form });
-      await loadAll();
-    } catch (err: any) {
-      setError(err.message || 'Failed to import model bundle.');
-    }
-  };
-
-  if (loading) return <LoadingState message="Loading Model Training Center..." />;
-
   return (
-    <div className="space-y-6">
+    <div className="page training-page">
       <div>
-        <h1 className="text-2xl font-bold text-white">Model Training Center</h1>
-        <p className="text-sm text-slate-400 mt-0.5">
-          Train LightGBM (primary) and Random Forest (baseline) using drive-aware chronological validation to prevent data leakage.
+        <h1 className="text-2xl font-bold text-slate-900">Model training</h1>
+        <p className="text-sm text-slate-600 mt-0.5">
+          Train LightGBM (primary) and Random Forest (baseline) and evaluate both against the same held-out drives.
         </p>
       </div>
 
       {error && <ErrorBanner message={error} />}
+      {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-3 text-emerald-800">{notice}</p>}
+      {dataset?.status !== 'preprocessed' && <p className="text-sm text-slate-700">Prepare this dataset on the <Link className="text-blue-800" to="/datasets">Datasets page</Link> before training.</p>}
+      {dataset?.status === 'preprocessed' && eligibilityWarning && (
+        <p id="training-data-warning" className="notice">{eligibilityWarning}</p>
+      )}
 
-      {/* Training Config Form */}
-      <form onSubmit={handleStartTraining} className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-          <Cpu className="w-4 h-4 text-cyan-400" />
+      <div className="training-layout">
+      <form onSubmit={handleStartTraining} className="surface p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-slate-800 flex items-center gap-2">
+          <Cpu className="w-4 h-4 text-blue-700" />
           Training Configuration
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
-          <div className="md:col-span-2">
-            <label className="block text-xs text-slate-400 mb-1">Preprocessed Dataset</label>
-            <select
-              value={datasetId}
-              onChange={(e) => setDatasetId(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
-            >
-              {datasets.length === 0 && <option value="">No preprocessed datasets ready</option>}
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>{d.name} ({d.row_count.toLocaleString()} rows)</option>
-              ))}
-            </select>
-          </div>
+        <div className="training-fields">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Training Sample (Failure-Preserving)</label>
+            <label htmlFor="training-sample" className="block text-xs text-slate-600 mb-1">Training Sample (Failure-Preserving)</label>
             <select
+              id="training-sample"
               value={sampleMode}
               onChange={(e) => setSampleMode(e.target.value)}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="select-control w-full"
             >
               <option value="100000">100,000 records</option>
               <option value="500000">500,000 records (Recommended)</option>
@@ -162,74 +122,73 @@ export const TrainingPage: React.FC = () => {
                 max={30000000}
                 value={customSampleSize}
                 onChange={(e) => setCustomSampleSize(Number(e.target.value))}
-                className="mt-2 w-full px-3 py-1.5 bg-[#0B1120] border border-slate-700 rounded-lg text-xs text-slate-100"
+                className="mt-2 w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs text-slate-900"
               />
             )}
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Horizon (Days)</label>
+            <label className="block text-xs text-slate-600 mb-1">Horizon (Days)</label>
             <input
               type="number"
               min={1}
               max={90}
               value={horizonDays}
               onChange={(e) => setHorizonDays(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">LightGBM Trees</label>
+            <label className="block text-xs text-slate-600 mb-1">LightGBM Trees</label>
             <input
               type="number"
               min={50}
               max={1000}
               value={lgbmTrees}
               onChange={(e) => setLgbmTrees(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Random Forest Trees</label>
+            <label className="block text-xs text-slate-600 mb-1">Random Forest Trees</label>
             <input
               type="number"
               min={50}
               max={500}
               value={rfTrees}
               onChange={(e) => setRfTrees(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-          <div className="flex items-center gap-4 text-xs text-slate-300">
+          <div className="flex items-center gap-4 text-xs text-slate-700">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
                 checked={autoActivate}
                 onChange={(e) => setAutoActivate(e.target.checked)}
-                className="rounded border-slate-700 bg-[#0B1120] text-cyan-500"
+                className="rounded border-slate-300 bg-slate-50 text-blue-700"
               />
-              Auto-activate best model &amp; score drives after training
+              Activate the recommended model for this dataset
             </label>
-            <span className="text-slate-500">Val split: {(valRatio * 100).toFixed(0)}%</span>
+            <label className="flex items-center gap-2">Holdout
+              <select className="select-control select-control--compact" value={valRatio} onChange={event => setValRatio(Number(event.target.value))}>
+                <option value={0.2}>20%</option><option value={0.3}>30%</option>
+              </select>
+            </label>
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>Import Colab .joblib</span>
-              <input
-                type="file"
-                accept=".joblib"
-                className="hidden"
-                onChange={(e) => e.target.files?.[0] && handleImportModel(e.target.files[0])}
-              />
+            <label className="flex items-center gap-2 text-xs text-slate-700">
+              <input type="checkbox" checked={force} onChange={event => setForce(event.target.checked)} />
+              Force retrain
             </label>
             <button
               type="submit"
-              disabled={!datasetId || starting}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold"
+              aria-describedby={eligibilityWarning ? 'training-data-warning' : undefined}
+              disabled={dataset?.status !== 'preprocessed' || Boolean(eligibilityWarning) || starting || runs.some(item => ['queued', 'running'].includes(item.status))}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-semibold"
             >
               <Play className="w-4 h-4" />
               <span>{starting ? 'Starting...' : 'Train LightGBM + Random Forest'}</span>
@@ -239,61 +198,64 @@ export const TrainingPage: React.FC = () => {
       </form>
 
       {/* Training Runs History */}
-      <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200">Training History</h2>
+      <section className="surface p-5 space-y-3">
+        <h2 className="text-sm font-semibold text-slate-800">Training history</h2>
         {runs.length === 0 ? (
-          <p className="text-sm text-slate-400">No training runs executed yet.</p>
+          <p className="text-sm text-slate-600">No training runs executed yet.</p>
         ) : (
-          <div className="space-y-3">
+          <div className="run-list">
             {runs.map((r) => (
-              <div key={r.id} className="bg-[#0B1120] border border-slate-800 rounded-lg p-4 space-y-2">
+              <div key={r.id} className="run-entry">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-3">
-                    <span className="text-xs font-mono text-slate-400">Run #{r.id}</span>
-                    <span className="text-xs font-semibold uppercase text-cyan-300">{r.status}</span>
+                    <span className="text-xs font-mono text-slate-600">Run #{r.id}</span>
+                    <span className="text-xs font-semibold uppercase text-blue-800">{r.status}</span>
                     {r.recommended_algorithm && (
-                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-xs font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-800 text-xs font-semibold">
                         Recommended: {r.recommended_algorithm.toUpperCase()}
                       </span>
                     )}
                   </div>
-                  <span className="text-xs text-slate-500">{new Date(r.started_at).toLocaleString()}</span>
+                  <span className="text-xs text-slate-600">{new Date(r.started_at).toLocaleString()}</span>
                 </div>
                 {(r.status === 'running' || r.status === 'queued') && (
                   <div>
-                    <p className="text-xs text-slate-300 mb-1">{r.current_stage} ({r.progress_pct}%)</p>
-                    <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-cyan-500 transition-all" style={{ width: `${r.progress_pct}%` }} />
-                    </div>
+                    <p role="status" className="text-xs text-slate-700">{r.current_stage}</p>
                   </div>
                 )}
                 {r.comparison_summary_json?.sampling_summary && (
-                  <p className="text-[11px] text-slate-400 font-mono">
+                  <p className="text-[11px] text-slate-600 font-mono">
                     Training Sample: {r.comparison_summary_json.sampling_summary.selected_training_records?.toLocaleString()} / {r.comparison_summary_json.sampling_summary.total_records?.toLocaleString()} rows •{' '}
                     Healthy: {r.comparison_summary_json.sampling_summary.healthy_records?.toLocaleString()} •{' '}
-                    Failed: {r.comparison_summary_json.sampling_summary.failed_records?.toLocaleString()} ({r.comparison_summary_json.sampling_summary.failure_percentage}%)
+                    Failed: {r.comparison_summary_json.sampling_summary.failed_records?.toLocaleString()}
                   </p>
                 )}
                 {r.comparison_summary_json?.selection_rationale && (
-                  <p className="text-xs text-slate-300">{r.comparison_summary_json.selection_rationale}</p>
+                  <p className="text-xs text-slate-700">{r.comparison_summary_json.selection_rationale}</p>
                 )}
-                {r.error_message && <p className="text-xs text-rose-400">{r.error_message}</p>}
+                {r.diagnostics?.map((diagnostic, index) => <p className="text-xs text-amber-900" key={index}>
+                  {diagnostic.message} {diagnostic.suggested_action}
+                </p>)}
+                {r.error_message && !r.diagnostics?.length && <p className="text-xs text-rose-800">{r.error_message}</p>}
+                {['completed', 'partially_failed'].includes(r.status) && <Link to="/performance"
+                  className="text-xs text-blue-800" onClick={() => scope.selectRun(r.dataset_id, r.id)}>View saved comparison</Link>}
               </div>
             ))}
           </div>
         )}
+      </section>
       </div>
 
       {/* Saved Model Versions */}
-      <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200">Saved Model Versions</h2>
-        <div className="overflow-x-auto">
+      <div className="surface p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-slate-800">Saved Model Versions</h2>
+        <div className="table-frame">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#0B1120] text-slate-400 uppercase">
+            <thead className="bg-slate-50 text-slate-600 uppercase">
               <tr>
                 <th className="px-3 py-2.5">Model</th>
                 <th className="px-3 py-2.5">Algorithm</th>
-                <th className="px-3 py-2.5">PR-AUC</th>
+                <th className="px-3 py-2.5">Average precision</th>
                 <th className="px-3 py-2.5">ROC-AUC</th>
                 <th className="px-3 py-2.5">Recall</th>
                 <th className="px-3 py-2.5">Precision</th>
@@ -301,29 +263,29 @@ export const TrainingPage: React.FC = () => {
                 <th className="px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody className="divide-y divide-slate-200">
               {versions.map((v) => (
                 <tr key={v.id}>
-                  <td className="px-3 py-2.5 font-medium text-slate-200">{v.name}</td>
-                  <td className="px-3 py-2.5 uppercase text-cyan-300">{v.algorithm}</td>
-                  <td className="px-3 py-2.5 font-mono">{((v.metrics_json?.pr_auc || 0) * 100).toFixed(2)}%</td>
-                  <td className="px-3 py-2.5 font-mono">{((v.metrics_json?.roc_auc || 0) * 100).toFixed(2)}%</td>
-                  <td className="px-3 py-2.5 font-mono">{((v.metrics_json?.recall || 0) * 100).toFixed(2)}%</td>
-                  <td className="px-3 py-2.5 font-mono">{((v.metrics_json?.precision || 0) * 100).toFixed(2)}%</td>
+                  <td className="px-3 py-2.5 font-medium text-slate-800">{v.name}</td>
+                  <td className="px-3 py-2.5 uppercase text-blue-800">{v.algorithm}</td>
+                  <td className="px-3 py-2.5 font-mono">{pct(averagePrecision(v.metrics_json))}</td>
+                  <td className="px-3 py-2.5 font-mono">{pct(v.metrics_json?.roc_auc)}</td>
+                  <td className="px-3 py-2.5 font-mono">{pct(v.metrics_json?.recall)}</td>
+                  <td className="px-3 py-2.5 font-mono">{pct(v.metrics_json?.precision)}</td>
                   <td className="px-3 py-2.5">
                     {v.is_active ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                      <span className="inline-flex items-center gap-1 text-emerald-800 font-semibold">
                         <CheckCircle2 className="w-3.5 h-3.5" /> Active
                       </span>
                     ) : (
-                      <span className="text-slate-400">Archived</span>
+                      <span className="text-slate-600">Archived</span>
                     )}
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     {!v.is_active && (
                       <button
                         onClick={() => handleActivate(v.id)}
-                        className="px-2.5 py-1 rounded bg-slate-800 hover:bg-cyan-600 text-slate-200 font-medium"
+                        className="px-2.5 py-1 rounded bg-slate-100 hover:bg-blue-100 text-slate-800 font-medium"
                       >
                         Activate
                       </button>

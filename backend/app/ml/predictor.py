@@ -30,6 +30,7 @@ def score_latest_drive_observations(
     df_processed: pd.DataFrame,
     medium_min: float = 35.0,
     high_min: float = 70.0,
+    exclude_observed_failures: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Score the latest available observation for each unique drive using the saved model artifact.
@@ -55,7 +56,11 @@ def score_latest_drive_observations(
             .reset_index(drop=True)
         )
 
+    if exclude_observed_failures and "failure" in latest_df:
+        latest_df = latest_df.loc[latest_df["failure"].ne(1)].reset_index(drop=True)
     n_drives = len(latest_df)
+    if not n_drives:
+        return []
     X = pd.DataFrame(index=latest_df.index)
     for col in selected_features:
         if col in latest_df.columns:
@@ -97,34 +102,12 @@ def score_latest_drive_observations(
             for row_i, exp_val in zip(batch_idx, batch_exps):
                 exp_by_idx[int(row_i)] = exp_val
 
-    # Lightweight global fallback explanation for LOW-risk drives
-    estimator = pipeline.named_steps.get("classifier") if hasattr(pipeline, "named_steps") else None
-    imp = getattr(estimator, "feature_importances_", None)
-    if imp is not None and len(imp) == len(ordered_features):
-        top_global_idx = np.argsort(-np.asarray(imp))[:6]
-        total_imp = float(np.sum(imp)) or 1.0
-        default_top_features = [
-            {
-                "feature": ordered_features[int(i)],
-                "shap_value": round(float(imp[int(i)]) / total_imp, 5),
-                "abs_shap": round(float(imp[int(i)]) / total_imp, 5),
-                "direction": "increases_risk",
-                "observed_value": None,
-            }
-            for i in top_global_idx
-        ]
-    else:
-        default_top_features = [
-            {"feature": f, "shap_value": 0.0, "abs_shap": 0.0, "direction": "increases_risk", "observed_value": None}
-            for f in ordered_features[:6]
-        ]
-    default_exp = {
-        "top_features": default_top_features,
-        "shap_map": {f["feature"]: f["shap_value"] for f in default_top_features},
-    }
+    default_exp = {"top_features": [], "shap_map": {}}
 
     serial_arr = latest_df["serial_number"].astype(str).to_numpy()
     date_arr = pd.to_datetime(latest_df["date"]).dt.date.to_numpy()
+    models = latest_df["model"].fillna("Unknown model").tolist() if "model" in latest_df else ["Unknown model"] * n_drives
+    capacities = latest_df["capacity_bytes"].tolist() if "capacity_bytes" in latest_df else [None] * n_drives
 
     results: List[Dict[str, Any]] = []
     for idx in range(n_drives):
@@ -133,30 +116,20 @@ def score_latest_drive_observations(
         risk_cat = classify_risk(risk_score, medium_min=medium_min, high_min=high_min)
         exp = exp_by_idx.get(idx, default_exp)
 
-        top_names = [f["feature"] for f in exp["top_features"][:3]]
-        top_str = ", ".join(top_names) if top_names else "available SMART telemetry"
-
-        if risk_cat == "HIGH":
-            summary = (
-                f"Estimated failure risk score is {risk_score:.1f}/100 ({prob:.1%} probability within "
-                f"{horizon_days}-day historical horizon). Key contributing indicators: {top_str}. "
-                "This is a probabilistic estimate from historical observations, not a guaranteed failure."
-            )
-        elif risk_cat == "MEDIUM":
-            summary = (
-                f"Elevated risk score of {risk_score:.1f}/100 ({prob:.1%} probability within "
-                f"{horizon_days}-day horizon). Primary drivers: {top_str}. Closer observation recommended."
-            )
+        summary = f"{risk_cat.title()} model-derived risk score of {risk_score:.1f}/100 over a {horizon_days}-day horizon."
+        if exp["top_features"]:
+            summary += " SHAP shows which inputs influenced the score."
         else:
-            summary = (
-                f"Low estimated risk score of {risk_score:.1f}/100 ({prob:.1%} probability within "
-                f"{horizon_days}-day horizon). Top evaluated attributes: {top_str}."
-            )
+            summary += " A local SHAP explanation is unavailable for this observation."
 
         results.append(
             {
                 "serial_number": serial_arr[idx],
                 "prediction_date": date_arr[idx],
+                "observation_metadata_json": {
+                    "model": str(models[idx]),
+                    "capacity_bytes": int(capacities[idx]) if pd.notna(capacities[idx]) else None,
+                },
                 "failure_probability": round(prob, 6),
                 "risk_score": risk_score,
                 "risk_category": risk_cat,

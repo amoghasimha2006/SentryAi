@@ -1,23 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Info, ShieldAlert } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { apiRequest } from '../api/client';
+import { ArrowLeft } from 'lucide-react';
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ChartEmpty, ChartLegend, ChartPanel, ChartTooltip, chartAxis, chartColors, chartDate, lineCursor, smartLabel } from '../components/Charts';
+import { FeatureChart } from '../components/FeatureChart';
+import { useScopedApi } from '../context/ResultScope';
 import { RiskBadge } from '../components/RiskBadge';
 import { ErrorBanner, LoadingState } from '../components/StateViews';
 
+
+
 export const DriveDetailPage: React.FC = () => {
+  const scopedRequest = useScopedApi();
   const { serial } = useParams<{ serial: string }>();
   const [detail, setDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -26,7 +20,7 @@ export const DriveDetailPage: React.FC = () => {
   useEffect(() => {
     if (!serial) return;
     setLoading(true);
-    apiRequest(`/drives/${encodeURIComponent(serial)}`)
+    scopedRequest(`/drives/${encodeURIComponent(serial)}`)
       .then(setDetail)
       .catch((err) => setError(err.message || 'Failed to load drive profile.'))
       .finally(() => setLoading(false));
@@ -36,137 +30,120 @@ export const DriveDetailPage: React.FC = () => {
   if (error) return <ErrorBanner message={error} />;
   if (!detail) return null;
 
-  const { drive, latest_prediction, observations, recommendations, limitations_note } = detail;
+  const { drive, latest_prediction, observations, recommendations, alerts, limitations_note } = detail;
   const shapData = latest_prediction?.top_contributing_features_json || [];
   const latestObs = observations.length > 0 ? observations[observations.length - 1] : null;
 
+  const observationDate = latestObs?.observed_date ?? latest_prediction?.prediction_date;
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <Link
-            to="/monitoring"
-            className="p-2 rounded-lg bg-[#111827] border border-slate-800 hover:border-slate-700 text-slate-300"
-          >
-            <ArrowLeft className="w-4 h-4" />
+    <div className="page drive-detail">
+      <header className="page-header">
+        <div className="min-w-0">
+          <Link to="/monitoring" className="inline-flex items-center gap-2 text-sm font-semibold text-blue-700 hover:underline">
+            <ArrowLeft className="size-4" aria-hidden="true" /> Drives
           </Link>
-          <div>
-            <h1 className="text-xl font-bold text-white font-mono">{drive.serial_number}</h1>
-            <p className="text-xs text-slate-400">
-              {drive.model} • {drive.capacity_bytes ? `${(drive.capacity_bytes / 1e12).toFixed(1)} TB` : 'Capacity N/A'} • Datacenter {drive.datacenter || 'N/A'}
-            </p>
-          </div>
+          <h1 className="mt-2 break-all">{drive.serial_number}</h1>
+          <p>{drive.model} · {drive.capacity_bytes ? (drive.capacity_bytes / 1e12).toFixed(1) + ' TB' : 'Capacity unavailable'} · Datacenter {drive.datacenter || 'unavailable'}</p>
         </div>
         <RiskBadge category={drive.risk_category} score={drive.risk_score} />
-      </div>
+      </header>
 
-      {/* Limitations Notice */}
-      <div className="flex items-start gap-3 bg-cyan-500/10 border border-cyan-500/20 rounded-xl p-4 text-xs text-cyan-200">
-        <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-        <span>{limitations_note}</span>
-      </div>
-
-      {/* Prediction & SHAP Explanation */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-cyan-400" />
-            Failure Risk Assessment
-          </h2>
+      <div className="split-wide">
+        <FeatureChart title="Why this score?" description="Signed SHAP contributions for this observation. Positive values raise the model score."
+          values={shapData} signed />
+        <section className="surface p-5">
+          <h2 className="font-bold">Risk assessment</h2>
+          {observationDate && <p className="mt-1 text-xs text-slate-600">Latest observation {chartDate(observationDate)}</p>}
           {latest_prediction ? (
             <>
-              <div className="grid grid-cols-3 gap-3">
-                <div className="bg-[#0B1120] p-3 rounded-lg border border-slate-800">
-                  <p className="text-[11px] text-slate-400">Risk Score</p>
-                  <p className="text-xl font-bold text-white">{latest_prediction.risk_score.toFixed(1)}/100</p>
-                </div>
-                <div className="bg-[#0B1120] p-3 rounded-lg border border-slate-800">
-                  <p className="text-[11px] text-slate-400">Probability</p>
-                  <p className="text-xl font-bold text-cyan-400">{(latest_prediction.failure_probability * 100).toFixed(1)}%</p>
-                </div>
-                <div className="bg-[#0B1120] p-3 rounded-lg border border-slate-800">
-                  <p className="text-[11px] text-slate-400">Horizon</p>
-                  <p className="text-xl font-bold text-slate-200">{latest_prediction.prediction_horizon_days}d</p>
-                </div>
-              </div>
-              <p className="text-sm text-slate-300 leading-relaxed">{latest_prediction.explanation_text}</p>
+              <dl className="drive-score mt-3">
+                <div><dt>Risk score</dt><dd>{latest_prediction.risk_score.toFixed(1)}<small>/100</small></dd></div>
+                <div><dt>Model output</dt><dd>{(latest_prediction.failure_probability * 100).toFixed(1)}<small>%</small></dd></div>
+                <div><dt>Horizon</dt><dd>{latest_prediction.prediction_horizon_days}<small> days</small></dd></div>
+              </dl>
+              <p className="mt-4 break-words text-sm leading-relaxed text-slate-700">{latest_prediction.explanation_text}</p>
             </>
-          ) : (
-            <p className="text-sm text-slate-400">No prediction generated yet for this drive.</p>
-          )}
-
+          ) : <p className="mt-3 text-sm text-slate-600">This drive has no prediction for the selected model.</p>}
           {recommendations?.length > 0 && (
-            <div className="pt-3 border-t border-slate-800">
-              <p className="text-xs font-semibold uppercase text-slate-400 mb-2">Recommended Maintenance Action</p>
-              <div className="bg-[#0B1120] border border-slate-800 rounded-lg p-3 space-y-1">
-                <p className="text-sm font-semibold text-slate-100">{recommendations[0].title}</p>
-                <p className="text-xs text-slate-300">{recommendations[0].action_summary}</p>
-                <p className="text-xs text-slate-400 mt-1">{recommendations[0].rationale}</p>
-              </div>
+            <div className="mt-5 border-t border-slate-200 pt-4">
+              <h3 className="text-sm font-bold">Recommended maintenance action</h3>
+              <p className="mt-2 text-sm font-semibold">{recommendations[0].title}</p>
+              <p className="mt-1 text-sm text-slate-700">{recommendations[0].action_summary}</p>
+              <p className="mt-1 text-xs text-slate-600">{recommendations[0].rationale}</p>
             </div>
           )}
-        </div>
-
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-200 mb-4">
-            SHAP Feature Contributions (Why this score?)
-          </h2>
-          {shapData.length > 0 ? (
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={shapData} layout="vertical" margin={{ left: 35 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                  <XAxis type="number" stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                  <YAxis dataKey="feature" type="category" stroke="#94A3B8" tick={{ fontSize: 11 }} width={130} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-                  <Bar dataKey="shap_value" name="SHAP Impact">
-                    {shapData.map((entry: any, i: number) => (
-                      <Cell key={i} fill={entry.shap_value >= 0 ? '#f43f5e' : '#10b981'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <p className="text-sm text-slate-400 py-12 text-center">No SHAP contributions available.</p>
-          )}
-        </div>
+        </section>
       </div>
 
-      {/* Historical SMART Trend */}
-      <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-slate-200 mb-4">Historical SMART Error &amp; Temperature Trajectory</h2>
-        <div className="h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={observations}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-              <XAxis dataKey="observed_date" stroke="#94A3B8" tick={{ fontSize: 11 }} />
-              <YAxis stroke="#94A3B8" tick={{ fontSize: 11 }} />
-              <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-              <Line type="monotone" dataKey="smart_5_raw" name="SMART 5 (Reallocated)" stroke="#f43f5e" strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="smart_197_raw" name="SMART 197 (Pending)" stroke="#f59e0b" strokeWidth={2} dot={false} />
-              <Line type="monotone" dataKey="smart_194_raw" name="SMART 194 (Temp C)" stroke="#06b6d4" strokeWidth={2} dot={false} />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      <section aria-label="Historical SMART telemetry" className="split-equal">
+        <ObservationChart title="Sector counts" description="Recorded reallocated and pending sectors." observations={observations}
+          series={[{ key: 'smart_5_raw', name: 'Reallocated sectors', color: chartColors.blue }, { key: 'smart_197_raw', name: 'Pending sectors', color: chartColors.violet }]} count />
+        <ObservationChart title="Drive temperature" description="Recorded temperature in degrees Celsius." observations={observations}
+          series={[{ key: 'smart_194_raw', name: 'Temperature', color: chartColors.teal }]} />
+      </section>
 
-      {/* Latest SMART Attributes Table */}
+      {alerts?.length > 0 && (
+        <section className="surface p-5" aria-label="Drive alerts">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold">Drive alerts</h2>
+            <Link to="/alerts" className="button-secondary">Open alert queue</Link>
+          </div>
+          <ul className="mt-2 divide-y divide-slate-200">
+            {alerts.map((alert: { id: number; status: string; generated_at: string; recommended_action: string }) => (
+              <li key={alert.id} className="py-2 text-sm">
+                <p className="capitalize font-semibold">{alert.status} · {new Date(alert.generated_at).toLocaleString()}</p>
+                <p className="text-slate-600">{alert.recommended_action}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {latestObs && (
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-200 mb-3">
-            Latest Recorded SMART Attributes ({latestObs.observed_date})
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-            {Object.entries(latestObs.smart_attributes_json || {}).map(([k, v]) => (
-              <div key={k} className="bg-[#0B1120] border border-slate-800 rounded-lg p-2.5">
-                <p className="text-[11px] text-slate-400 truncate">{k}</p>
-                <p className="text-sm font-semibold text-slate-100 font-mono">{String(v)}</p>
+        <section className="surface p-5">
+          <h2 className="font-bold">Latest recorded SMART attributes</h2>
+          <p className="mt-1 text-sm text-slate-600">{latestObs.observed_date}</p>
+          <dl className="mt-4 grid grid-cols-1 gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
+            {Object.entries(latestObs.smart_attributes_json || {}).map(([key, value]) => (
+              <div key={key} className="flex items-baseline justify-between gap-2 border-t border-slate-200 py-2">
+                <dt className="text-xs font-medium" title={key}>{smartLabel(key)}</dt>
+                <dd className="text-xs font-semibold tabular-nums">{value == null ? 'Unavailable' : String(value)}</dd>
               </div>
             ))}
-          </div>
-        </div>
+          </dl>
+        </section>
       )}
+      {limitations_note && <p className="notice">{limitations_note}</p>}
     </div>
   );
 };
+
+function ObservationChart({ title, description, observations, series, count = false }: {
+  title: string; description: string; observations: Record<string, unknown>[];
+  series: { key: string; name: string; color: string }[]; count?: boolean;
+}) {
+  const hasValues = observations.some(row => series.some(item => typeof row[item.key] === 'number'));
+  return (
+    <ChartPanel title={title} description={description}>
+      {hasValues ? (
+        <>
+          {series.length > 1 && <ChartLegend items={series} />}
+          <div className="chart-stage h-[230px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={observations} accessibilityLayer margin={{ top: 9, right: 15 }}>
+                <CartesianGrid stroke={chartColors.grid} vertical={false} />
+                <XAxis dataKey="observed_date" {...chartAxis} minTickGap={28} tickFormatter={chartDate} />
+                <YAxis {...chartAxis} width={48} allowDecimals={!count} unit={count ? undefined : '°C'} />
+                <Tooltip cursor={lineCursor} content={<ChartTooltip unit={count ? '' : ' °C'} />} />
+                {series.map(item => (
+                  <Line key={item.key} type={count ? 'stepAfter' : 'linear'} dataKey={item.key} name={item.name}
+                    stroke={item.color} strokeWidth={2} dot={{ r: 2 }} connectNulls={false} isAnimationActive={false} />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      ) : <ChartEmpty>No readings recorded for this attribute.</ChartEmpty>}
+    </ChartPanel>
+  );
+}

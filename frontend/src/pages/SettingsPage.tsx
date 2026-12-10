@@ -57,34 +57,34 @@ export const SettingsPage: React.FC = () => {
   if (loading) return <LoadingState message="Loading system configuration..." />;
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="page settings-page">
       <div>
-        <h1 className="text-2xl font-bold text-white">System Settings</h1>
-        <p className="text-sm text-slate-400 mt-0.5">
+        <h1>Settings</h1>
+        <p className="text-sm text-slate-600 mt-0.5">
           Configure operational risk classification thresholds, prediction horizon, and alert policies.
         </p>
       </div>
 
       {error && <ErrorBanner message={error} />}
       {msg && (
-        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 text-sm">
           {msg}
         </div>
       )}
 
-      <form onSubmit={handleSave} className="bg-[#111827] border border-slate-800 rounded-xl p-6 space-y-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-          <Settings className="w-4 h-4 text-cyan-400" />
+      <form onSubmit={handleSave} className="surface settings-form space-y-5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+          <Settings className="w-4 h-4 text-blue-700" />
           <span>Configurable Risk Thresholds (0–100 Score Scale)</span>
         </div>
 
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-slate-600">
           These thresholds are configurable operational heuristics for triage (LOW &lt; Medium &lt; HIGH), not universal scientific constants.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Medium Risk Min Score</label>
+            <label className="block text-xs text-slate-600 mb-1">Medium Risk Min Score</label>
             <input
               type="number"
               min={5}
@@ -92,11 +92,11 @@ export const SettingsPage: React.FC = () => {
               step={1}
               value={mediumMin}
               onChange={(e) => setMediumMin(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">High Risk Min Score</label>
+            <label className="block text-xs text-slate-600 mb-1">High Risk Min Score</label>
             <input
               type="number"
               min={10}
@@ -104,23 +104,23 @@ export const SettingsPage: React.FC = () => {
               step={1}
               value={highMin}
               onChange={(e) => setHighMin(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Prediction Horizon (Days)</label>
+            <label className="block text-xs text-slate-600 mb-1">Prediction Horizon (Days)</label>
             <input
               type="number"
               min={1}
               max={90}
               value={horizonDays}
               onChange={(e) => setHorizonDays(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100"
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900"
             />
           </div>
         </div>
 
-        <div className="space-y-2 pt-2 border-t border-slate-800 text-xs text-slate-300">
+        <div className="space-y-2 pt-2 border-t border-slate-200 text-xs text-slate-700">
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={autoAlerts} onChange={(e) => setAutoAlerts(e.target.checked)} />
             Automatically generate alerts when drives are classified as HIGH risk
@@ -131,7 +131,7 @@ export const SettingsPage: React.FC = () => {
           </label>
         </div>
 
-        <button type="submit" className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold">
+        <button type="submit" className="px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-semibold">
           Save Configuration
         </button>
       </form>

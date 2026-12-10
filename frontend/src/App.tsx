@@ -1,30 +1,32 @@
-import React from 'react';
+import React, { lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { ResultScopeProvider } from './context/ResultScope';
 import { Layout } from './components/Layout';
 import { LoadingState } from './components/StateViews';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { MonitoringPage } from './pages/MonitoringPage';
-import { DriveDetailPage } from './pages/DriveDetailPage';
-import { PredictionsPage } from './pages/PredictionsPage';
-import { DatasetsPage } from './pages/DatasetsPage';
-import { TrainingPage } from './pages/TrainingPage';
-import { PerformancePage } from './pages/PerformancePage';
-import { AlertsPage } from './pages/AlertsPage';
-import { RecommendationsPage } from './pages/RecommendationsPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AboutPage } from './pages/AboutPage';
+
+const OverviewPage = lazy(() => import('./pages/OverviewPage').then(m => ({ default: m.OverviewPage })));
+const MonitoringPage = lazy(() => import('./pages/MonitoringPage').then(m => ({ default: m.MonitoringPage })));
+const DriveDetailPage = lazy(() => import('./pages/DriveDetailPage').then(m => ({ default: m.DriveDetailPage })));
+const PredictionsPage = lazy(() => import('./pages/PredictionsPage').then(m => ({ default: m.PredictionsPage })));
+const DatasetsPage = lazy(() => import('./pages/DatasetsPage').then(m => ({ default: m.DatasetsPage })));
+const TrainingPage = lazy(() => import('./pages/TrainingPage').then(m => ({ default: m.TrainingPage })));
+const PerformancePage = lazy(() => import('./pages/PerformancePage').then(m => ({ default: m.PerformancePage })));
+const AlertsPage = lazy(() => import('./pages/AlertsPage').then(m => ({ default: m.AlertsPage })));
+const RecommendationsPage = lazy(() => import('./pages/RecommendationsPage').then(m => ({ default: m.RecommendationsPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then(m => ({ default: m.ProfilePage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const AboutPage = lazy(() => import('./pages/AboutPage').then(m => ({ default: m.AboutPage })));
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0B1120] flex items-center justify-center">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
         <LoadingState message="Verifying session..." />
       </div>
     );
@@ -47,7 +49,7 @@ export const App: React.FC = () => {
             path="/"
             element={
               <ProtectedRoute>
-                <Layout />
+                <ResultScopeProvider><Layout /></ResultScopeProvider>
               </ProtectedRoute>
             }
           >

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.result_scope import ResultScope, get_result_scope
 from app.db.models import Drive, MaintenanceRecommendation, Prediction, User
 from app.db.session import get_db
 from app.schemas.alert import RecommendationResponse, RecommendationStatusRequest
@@ -17,6 +18,7 @@ router = APIRouter(prefix="/recommendations", tags=["Maintenance Recommendations
 def list_recommendations(
     priority: Optional[str] = Query(default=None),
     status_filter: Optional[str] = Query(default=None),
+    scope: ResultScope = Depends(get_result_scope),
     _current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -25,6 +27,7 @@ def list_recommendations(
         .join(Drive, MaintenanceRecommendation.drive_id == Drive.id)
         .outerjoin(Prediction, MaintenanceRecommendation.prediction_id == Prediction.id)
     )
+    q = scope.predictions(q)
     if priority in {"critical", "high", "moderate", "routine"}:
         q = q.filter(MaintenanceRecommendation.priority == priority)
     if status_filter in {"open", "in_progress", "completed", "dismissed"}:
@@ -40,7 +43,7 @@ def list_recommendations(
                 id=rec.id,
                 drive_id=rec.drive_id,
                 serial_number=drive.serial_number,
-                drive_model=drive.model,
+                drive_model=(pred.observation_metadata_json or {}).get("model", "Unknown model") if scope.dataset and pred else drive.model,
                 risk_score=pred.risk_score if pred else None,
                 prediction_id=rec.prediction_id,
                 priority=rec.priority,

@@ -1,3 +1,4 @@
+import { AuthLayout } from '../components/AuthLayout';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, ShieldAlert } from 'lucide-react';
@@ -33,55 +34,55 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#0B1120] flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#111827] border border-slate-800 rounded-2xl p-8 shadow-2xl">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center">
-            <ShieldAlert className="w-6 h-6 text-cyan-400" />
+    <AuthLayout>
+      <div className="auth-card">
+        <div className="auth-mobile-brand items-center gap-3 mb-6">
+          <div className="w-10 h-10 rounded-xl bg-blue-100 border border-blue-200 flex items-center justify-center">
+            <ShieldAlert className="w-6 h-6 text-blue-700" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white">SentryAI</h1>
-            <p className="text-xs text-slate-400">Predictive Storage Maintenance Platform</p>
+            <p className="text-xl font-bold text-slate-900">SentryAI</p>
+            <p className="text-xs text-slate-600">Predictive Storage Maintenance Platform</p>
           </div>
         </div>
 
-        <h2 className="text-lg font-semibold text-slate-100 mb-1">Sign in to your workspace</h2>
-        <p className="text-sm text-slate-400 mb-6">Monitor drive health, train models, and inspect failure risks.</p>
+        <h1 className="page-title mb-2">Sign in to your workspace</h1>
+        <p className="text-sm text-slate-600 mb-6">Monitor drive health, train models, and inspect failure risks.</p>
 
         {error && <div className="mb-4"><ErrorBanner message={error} /></div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Email Address</label>
+            <label htmlFor="login-email" className="block text-xs font-medium text-slate-700 mb-1.5">Email Address</label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <Mail className="w-4 h-4 text-slate-600 absolute left-3 top-3" />
               <input
-                type="email"
+                type="email" id="login-email" autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
                 placeholder="engineer@datacenter.org"
-                className="w-full pl-10 pr-3 py-2.5 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full pl-10 pr-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-blue-500"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Password</label>
+            <label htmlFor="login-password" className="block text-xs font-medium text-slate-700 mb-1.5">Password</label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+              <Lock className="w-4 h-4 text-slate-600 absolute left-3 top-3" />
               <input
-                type={showPassword ? 'text' : 'password'}
+                type={showPassword ? 'text' : 'password'} id="login-password" autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 placeholder="Enter your password"
-                className="w-full pl-10 pr-10 py-2.5 bg-[#0B1120] border border-slate-700 rounded-lg text-sm text-slate-100 focus:outline-none focus:border-cyan-500"
+                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:border-blue-500"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200"
+                className="absolute right-3 top-2.5 text-slate-600 hover:text-slate-900"
                 aria-label="Toggle password visibility"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -90,16 +91,16 @@ export const LoginPage: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-between text-xs">
-            <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+            <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                className="rounded border-slate-700 bg-[#0B1120] text-cyan-500 focus:ring-cyan-500"
+                className="rounded border-slate-300 bg-slate-50 text-blue-700 focus:ring-blue-500"
               />
               Remember me
             </label>
-            <Link to="/forgot-password" className="text-cyan-400 hover:text-cyan-300 font-medium">
+            <Link to="/forgot-password" className="text-blue-700 hover:text-blue-900 font-medium">
               Forgot password?
             </Link>
           </div>
@@ -107,19 +108,19 @@ export const LoginPage: React.FC = () => {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-2.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-semibold text-sm transition-colors"
+            className="button-primary w-full"
           >
             {submitting ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
-        <p className="mt-6 text-center text-xs text-slate-400">
+        <p className="mt-6 text-center text-xs text-slate-600">
           Don&apos;t have an account?{' '}
-          <Link to="/register" className="text-cyan-400 hover:text-cyan-300 font-semibold">
+          <Link to="/register" className="text-blue-700 hover:text-blue-900 font-semibold">
             Create an account
           </Link>
         </p>
       </div>
-    </div>
+    </AuthLayout>
   );
 };

@@ -143,6 +143,9 @@ def test_auth_and_full_workflow(tmp_path):
             dash = await client.get("/api/v1/dashboard/overview", headers=headers)
             assert dash.status_code == 200
             assert dash.json()["kpis"]["total_unique_drives"] == 120
+            processed_records = status_res["latest_processing_run"]["total_records"]
+            assert processed_records > 120
+            assert dash.json()["kpis"]["total_records_analyzed"] == processed_records
             assert dash.json()["active_model"] is not None
 
             drives = await client.get("/api/v1/drives", headers=headers)

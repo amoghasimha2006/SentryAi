@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class TrainingStartRequest(BaseModel):
     dataset_id: int
+    force_retrain: bool = False
     prediction_horizon_days: int = Field(default=14, ge=1, le=90)
     validation_split_ratio: float = Field(default=0.2, ge=0.1, le=0.4)
     max_training_rows: Optional[int] = Field(default=500_000, ge=1_000, le=30_000_000)
@@ -21,7 +22,6 @@ class ModelVersionResponse(BaseModel):
     version_tag: str
     dataset_id: Optional[int] = None
     processing_run_id: Optional[int] = None
-    artifact_path: str
     is_active: bool
     status: str
     selected_features_json: List[str] = []
@@ -33,6 +33,12 @@ class ModelVersionResponse(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @model_validator(mode="after")
+    def hide_legacy_explanations(self):
+        if "evaluation_set" not in self.metrics_json:
+            self.global_shap_json = []
+        return self
 
 
 class TrainingRunResponse(BaseModel):
@@ -48,6 +54,8 @@ class TrainingRunResponse(BaseModel):
     recommended_algorithm: Optional[str] = None
     comparison_summary_json: Dict[str, Any] = {}
     error_message: Optional[str] = None
+    diagnostics: List[Dict[str, Any]] = []
+    cache_hit: bool = False
     started_at: datetime
     completed_at: Optional[datetime] = None
     lgbm_model: Optional[ModelVersionResponse] = None

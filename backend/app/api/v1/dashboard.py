@@ -5,13 +5,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.api.result_scope import ResultScope, get_result_scope
 from app.db.models import (
     Alert,
     DatasetProcessingRun,
     Drive,
     ModelVersion,
     Prediction,
-    SmartObservation,
     TrainingRun,
     User,
 )
@@ -22,14 +22,26 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard Analytics"])
 
 @router.get("/overview")
 def get_dashboard_overview(
+    scope: ResultScope = Depends(get_result_scope),
     _current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    total_records = db.query(func.count(SmartObservation.id)).scalar() or 0
+    completed_runs = (
+        db.query(
+            DatasetProcessingRun.total_records,
+            func.row_number().over(
+                partition_by=DatasetProcessingRun.dataset_id,
+                order_by=(DatasetProcessingRun.completed_at.desc(), DatasetProcessingRun.id.desc()),
+            ).label("run_rank"),
+        )
+        .filter(DatasetProcessingRun.status == "completed")
+        .subquery()
+    )
+    total_records = db.query(func.sum(completed_runs.c.total_records)).filter(completed_runs.c.run_rank == 1).scalar() or 0
     unique_drives = db.query(func.count(Drive.id)).scalar() or 0
 
     risk_counts_raw = (
-        db.query(Prediction.risk_category, func.count(Prediction.id))
+        scope.predictions(db.query(Prediction.risk_category, func.count(Prediction.id)))
         .filter(Prediction.is_latest == True)  # noqa: E712
         .group_by(Prediction.risk_category)
         .all()
@@ -40,9 +52,10 @@ def get_dashboard_overview(
             risk_counts[cat] = int(cnt)
 
     failure_drives = db.query(func.count(Drive.id)).filter(Drive.observed_failure == True).scalar() or 0  # noqa: E712
-    healthy_drives = max(0, unique_drives - failure_drives)
-
-    active_alerts = db.query(func.count(Alert.id)).filter(Alert.status == "active").scalar() or 0
+    alert_query = db.query(func.count(Alert.id)).filter(Alert.status == "active")
+    if scope.dataset:
+        alert_query = scope.predictions(alert_query.join(Prediction, Alert.prediction_id == Prediction.id))
+    active_alerts = alert_query.scalar() or 0
 
     latest_proc = (
         db.query(DatasetProcessingRun)
@@ -61,15 +74,32 @@ def get_dashboard_overview(
         .first()
     )
 
+    observation = scope.observation_type
+    trend_query = db.query(
+        observation.observed_date,
+        func.count(observation.id).label("total"),
+        func.sum(observation.failure).label("failures"),
+    )
+    daily_observations = None
+    if scope.dataset:
+        latest_proc = scope.processing_run
+        total_records = latest_proc.total_records if latest_proc else 0
+        unique_drives = latest_proc.unique_drives if latest_proc else 0
+        trend_query = trend_query.filter(*scope.observation_filters())
+        failure_drives = db.query(func.count(func.distinct(observation.drive_id))).filter(
+            *scope.observation_filters(), observation.failure == 1
+        ).scalar() or 0
+        daily_observations = (latest_proc.report_json or {}).get("daily_observations") if latest_proc else None
+        latest_training = scope.run
+        latest_completed_tr = scope.run if scope.model else None
+        active_model = scope.model
+    healthy_drives = max(0, unique_drives - failure_drives)
+
     # Failure trends over time (from observed SMART observations)
     trend_rows = (
-        db.query(
-            SmartObservation.observed_date,
-            func.count(SmartObservation.id).label("total"),
-            func.sum(SmartObservation.failure).label("failures"),
-        )
-        .group_by(SmartObservation.observed_date)
-        .order_by(SmartObservation.observed_date.asc())
+        trend_query
+        .group_by(observation.observed_date)
+        .order_by(observation.observed_date.asc())
         .limit(90)
         .all()
     )
@@ -81,17 +111,24 @@ def get_dashboard_overview(
         }
         for r in trend_rows
     ]
+    if daily_observations is not None:
+        failure_trends = daily_observations[-90:]
 
     # Risk distribution by drive model
+    model_name = Prediction.observation_metadata_json["model"].as_string() if scope.dataset else Drive.model
     model_risk_rows = (
-        db.query(Drive.model, Prediction.risk_category, func.count(Prediction.id))
-        .join(Prediction, Drive.id == Prediction.drive_id)
+        scope.predictions(
+            db.query(model_name, Prediction.risk_category, func.count(Prediction.id))
+            .select_from(Prediction)
+            .join(Drive, Drive.id == Prediction.drive_id)
+        )
         .filter(Prediction.is_latest == True)  # noqa: E712
-        .group_by(Drive.model, Prediction.risk_category)
+        .group_by(model_name, Prediction.risk_category)
         .all()
     )
     model_risk_map: dict[str, dict[str, int]] = {}
     for m_name, r_cat, cnt in model_risk_rows:
+        m_name = m_name or "Unknown model"
         entry = model_risk_map.setdefault(m_name, {"model": m_name, "HIGH": 0, "MEDIUM": 0, "LOW": 0})
         if r_cat in entry:
             entry[r_cat] = int(cnt)
@@ -118,7 +155,7 @@ def get_dashboard_overview(
                 "validation_strategy": active_model.validation_strategy,
                 "metrics": active_model.metrics_json,
                 "feature_importance": active_model.feature_importance_json[:12],
-                "global_shap": active_model.global_shap_json[:12],
+                "global_shap": active_model.global_shap_json[:12] if active_model.artifact_checksum else [],
             }
             if active_model
             else None

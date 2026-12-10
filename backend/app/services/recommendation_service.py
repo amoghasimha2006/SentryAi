@@ -12,9 +12,8 @@ from app.db.batch_utils import (
     chunked,
     deduplicate_preserving_order,
     fetch_in_batches,
-    update_in_batches,
 )
-from app.db.models import Drive, MaintenanceRecommendation, Prediction, SmartObservation
+from app.db.models import Drive, MaintenanceRecommendation, Prediction, ProcessingObservation, SmartObservation
 
 
 SMART_RULE_DESCRIPTIONS = {
@@ -30,7 +29,7 @@ SMART_RULE_DESCRIPTIONS = {
 def build_recommendation_for_drive(
     drive: Drive,
     prediction: Prediction,
-    latest_obs: Optional[SmartObservation],
+    latest_obs: Optional[SmartObservation | ProcessingObservation],
 ) -> Dict[str, Any]:
     """Generate grounded maintenance recommendation from actual SMART values and model prediction."""
     triggered: List[Dict[str, Any]] = []
@@ -93,50 +92,44 @@ def build_recommendation_for_drive(
     }
 
 
-def generate_recommendations_for_predictions(db: Session, predictions: List[Prediction]) -> int:
+def generate_recommendations_for_predictions(db: Session, predictions: List[Prediction], commit: bool = True, processing_run_id: int | None = None) -> int:
     drive_ids = deduplicate_preserving_order(p.drive_id for p in predictions)
     if not drive_ids:
         return 0
+    dataset_id = predictions[0].dataset_id
 
     drives_map = {
         d.id: d
         for d in fetch_in_batches(db, Drive, Drive.id, drive_ids, batch_size=DEFAULT_SQLITE_BATCH_SIZE)
     }
 
+    observation = ProcessingObservation if processing_run_id is not None else SmartObservation
+    snapshot = (ProcessingObservation.processing_run_id == processing_run_id
+                if processing_run_id is not None else SmartObservation.dataset_id == dataset_id)
     # Fetch latest observation per drive in safe batches
-    latest_obs_map: Dict[int, SmartObservation] = {}
+    latest_obs_map: Dict[int, SmartObservation | ProcessingObservation] = {}
     for batch in chunked(drive_ids, batch_size=DEFAULT_SQLITE_BATCH_SIZE):
         subq = (
             db.query(
-                SmartObservation.drive_id,
-                func.max(SmartObservation.observed_date).label("max_date"),
+                observation.drive_id,
+                func.max(observation.observed_date).label("max_date"),
             )
-            .filter(SmartObservation.drive_id.in_(batch))
-            .group_by(SmartObservation.drive_id)
+            .filter(observation.drive_id.in_(batch), snapshot)
+            .group_by(observation.drive_id)
             .subquery()
         )
         rows = (
-            db.query(SmartObservation)
+            db.query(observation)
             .join(
                 subq,
-                (SmartObservation.drive_id == subq.c.drive_id)
-                & (SmartObservation.observed_date == subq.c.max_date),
+                (observation.drive_id == subq.c.drive_id)
+                & (observation.observed_date == subq.c.max_date),
             )
+            .filter(snapshot)
             .all()
         )
         for obs in rows:
             latest_obs_map[obs.drive_id] = obs
-
-    # Close previous open auto-recommendations for these drives in safe batches
-    update_in_batches(
-        db,
-        MaintenanceRecommendation,
-        MaintenanceRecommendation.drive_id,
-        drive_ids,
-        {"status": "dismissed"},
-        batch_size=DEFAULT_SQLITE_BATCH_SIZE,
-        extra_filters=[MaintenanceRecommendation.status == "open"],
-    )
 
     now_utc = datetime.now(timezone.utc)
     rec_mappings: List[Dict[str, Any]] = []
@@ -164,5 +157,6 @@ def generate_recommendations_for_predictions(db: Session, predictions: List[Pred
 
     if rec_mappings:
         bulk_insert_in_batches(db, MaintenanceRecommendation, rec_mappings, batch_size=DEFAULT_SQLITE_BATCH_SIZE)
-    db.commit()
+    if commit:
+        db.commit()
     return len(rec_mappings)

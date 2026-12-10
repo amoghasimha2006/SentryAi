@@ -56,6 +56,8 @@ class Dataset(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     filenames_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    raw_file_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    canonical_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     file_paths_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     source_format: Mapped[str] = mapped_column(String(16), default="csv", nullable=False)
     total_files: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -130,9 +132,7 @@ class Drive(Base):
     recommendations = relationship("MaintenanceRecommendation", back_populates="drive", cascade="all, delete-orphan")
 
 
-class SmartObservation(Base):
-    __tablename__ = "smart_observations"
-
+class ObservationColumns:
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     drive_id: Mapped[int] = mapped_column(ForeignKey("drives.id", ondelete="CASCADE"), nullable=False, index=True)
     dataset_id: Mapped[int] = mapped_column(ForeignKey("datasets.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -150,12 +150,28 @@ class SmartObservation(Base):
 
     # Complete dictionary of observed SMART normalized/raw attributes
     smart_attributes_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    drive_metadata_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+
+class SmartObservation(ObservationColumns, Base):
+    __tablename__ = "smart_observations"
 
     drive = relationship("Drive", back_populates="observations")
 
     __table_args__ = (
         UniqueConstraint("drive_id", "observed_date", "dataset_id", name="uq_drive_date_dataset"),
         Index("ix_smart_obs_drive_date", "drive_id", "observed_date"),
+    )
+
+
+class ProcessingObservation(ObservationColumns, Base):
+    __tablename__ = "processing_observations"
+
+    processing_run_id: Mapped[int] = mapped_column(
+        ForeignKey("dataset_processing_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    __table_args__ = (
+        UniqueConstraint("processing_run_id", "drive_id", "observed_date", name="uq_processing_drive_date"),
     )
 
 
@@ -171,6 +187,7 @@ class ModelVersion(Base):
         ForeignKey("dataset_processing_runs.id", ondelete="SET NULL"), nullable=True
     )
     artifact_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    artifact_checksum: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     metadata_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), default="trained", nullable=False)
@@ -196,6 +213,9 @@ class TrainingRun(Base):
     progress_pct: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     current_stage: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
     config_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    config_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    active_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    diagnostics_json: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     lgbm_model_version_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("model_versions.id", ondelete="SET NULL"), nullable=True
     )
@@ -227,6 +247,7 @@ class Prediction(Base):
     top_contributing_features_json: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     shap_values_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
     explanation_text: Mapped[str] = mapped_column(Text, nullable=False)
+    observation_metadata_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     is_latest: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 

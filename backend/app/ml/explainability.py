@@ -37,26 +37,24 @@ def compute_global_shap_importance(
     preprocessor = pipeline.named_steps["preprocessor"]
     estimator = pipeline.named_steps["classifier"]
 
-    X_transformed = preprocessor.transform(sample)
-    if hasattr(X_transformed, "toarray"):
-        X_transformed = X_transformed.toarray()
-
     try:
         import shap
 
+        X_transformed = preprocessor.transform(sample)
+        if hasattr(X_transformed, "toarray"):
+            X_transformed = X_transformed.toarray()
         # TreeExplainer on large RandomForests can be slow; limit sample or use tree_path_dependent
         if estimator.__class__.__name__ == "RandomForestClassifier":
             X_transformed = X_transformed[:60]
         explainer = shap.TreeExplainer(estimator)
         raw_shap = explainer.shap_values(X_transformed, check_additivity=False)
         shap_2d = _extract_positive_shap(raw_shap)
+        if shap_2d.shape != X_transformed.shape or not np.isfinite(shap_2d).all():
+            raise ValueError("SHAP returned incompatible or non-finite values.")
         mean_abs = np.mean(np.abs(shap_2d), axis=0)
     except Exception as exc:
-        logger.warning("SHAP TreeExplainer fallback to model feature_importances_: %s", exc)
-        if hasattr(estimator, "feature_importances_"):
-            mean_abs = np.asarray(estimator.feature_importances_, dtype=float)
-        else:
-            mean_abs = np.zeros(len(feature_names), dtype=float)
+        logger.warning("Global SHAP unavailable: %s", exc)
+        return []
 
     total = float(np.sum(mean_abs)) or 1.0
     items = []
@@ -87,20 +85,20 @@ def compute_local_shap_contributions(
 
     preprocessor = pipeline.named_steps["preprocessor"]
     estimator = pipeline.named_steps["classifier"]
-    X_transformed = preprocessor.transform(X_rows)
-    if hasattr(X_transformed, "toarray"):
-        X_transformed = X_transformed.toarray()
-
     try:
         import shap
 
+        X_transformed = preprocessor.transform(X_rows)
+        if hasattr(X_transformed, "toarray"):
+            X_transformed = X_transformed.toarray()
         explainer = shap.TreeExplainer(estimator)
         raw_shap = explainer.shap_values(X_transformed, check_additivity=False)
         shap_2d = _extract_positive_shap(raw_shap)
+        if shap_2d.shape != (len(X_rows), len(feature_names)) or not np.isfinite(shap_2d).all():
+            raise ValueError("SHAP returned incompatible or non-finite values.")
     except Exception as exc:
-        logger.warning("Local SHAP fallback to feature importance * normalized value: %s", exc)
-        imp = getattr(estimator, "feature_importances_", np.ones(len(feature_names)))
-        shap_2d = np.tile(imp, (len(X_rows), 1))
+        logger.warning("Local SHAP unavailable: %s", exc)
+        return []
 
     # Vectorized top-K extraction: avoid O(N * F) Python loops and .iloc overhead
     n_rows = len(X_rows)

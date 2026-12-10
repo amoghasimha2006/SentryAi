@@ -1,15 +1,16 @@
+import { smartLabel } from '../components/Charts';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Play, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import { Dataset } from '../types';
+import { useResultScope, useScopedApi } from '../context/ResultScope';
 import { RiskBadge } from '../components/RiskBadge';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateViews';
 
 export const PredictionsPage: React.FC = () => {
   const [predictions, setPredictions] = useState<any[]>([]);
-  const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [selectedDatasetId, setSelectedDatasetId] = useState<number | ''>('');
+  const { dataset, modelId } = useResultScope();
+  const scopedRequest = useScopedApi();
   const [riskFilter, setRiskFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -19,16 +20,8 @@ export const PredictionsPage: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [preds, dsList] = await Promise.all([
-        apiRequest<any[]>(`/predictions${riskFilter ? `?risk_category=${riskFilter}` : ''}`),
-        apiRequest<Dataset[]>('/datasets'),
-      ]);
-      setPredictions(preds);
-      const preprocessed = dsList.filter((d) => d.status === 'preprocessed');
-      setDatasets(preprocessed);
-      if (!selectedDatasetId && preprocessed.length > 0) {
-        setSelectedDatasetId(preprocessed[0].id);
-      }
+      const results = await scopedRequest<any[]>(`/predictions${riskFilter ? `?risk_category=${riskFilter}` : ''}`);
+      setPredictions(results);
       setError('');
     } catch (err: any) {
       setError(err.message || 'Failed to load predictions.');
@@ -42,12 +35,12 @@ export const PredictionsPage: React.FC = () => {
   }, [riskFilter]);
 
   const handleRunPredictions = async () => {
-    if (!selectedDatasetId) return;
+    if (!dataset || !modelId) return;
     setRunning(true);
     setError('');
     setMessage('');
     try {
-      const res = await apiRequest<any>(`/predictions/run/${selectedDatasetId}`, { method: 'POST' });
+      const res = await apiRequest<any>(`/predictions/run/${dataset.id}?model_version_id=${modelId}`, { method: 'POST' });
       setMessage(
         `Scored ${res.predictions_created} drives using ${res.model_name}. Generated ${res.alerts_created} new alerts and ${res.recommendations_created} recommendations.`
       );
@@ -60,56 +53,42 @@ export const PredictionsPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <div className="page predictions-page">
+      <div className="page-header">
         <div>
-          <h1 className="text-2xl font-bold text-white">Failure Predictions</h1>
-          <p className="text-sm text-slate-400 mt-0.5">
-            Probabilistic HDD failure risk scores (0–100) with SHAP feature attributions. Not guaranteed failure dates.
+          <h1>Drive predictions</h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Model-derived drive risk scores (0–100) and SHAP explanations for historical observations.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedDatasetId}
-            onChange={(e) => setSelectedDatasetId(Number(e.target.value))}
-            className="px-3 py-2 bg-[#111827] border border-slate-700 rounded-lg text-xs text-slate-200"
-          >
-            {datasets.length === 0 && <option value="">No preprocessed dataset</option>}
-            {datasets.map((d) => (
-              <option key={d.id} value={d.id}>{d.name}</option>
-            ))}
-          </select>
           <button
-            disabled={!selectedDatasetId || running}
+            disabled={!modelId || running}
             onClick={handleRunPredictions}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold"
+            className="button-primary"
           >
             {running ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-            <span>{running ? 'Scoring...' : 'Run Active Model'}</span>
+            <span>{running ? 'Scoring...' : 'Score selected model'}</span>
           </button>
         </div>
       </div>
 
       {error && <ErrorBanner message={error} />}
       {message && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm">
+        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-800 text-sm">
           {message}
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      <div className="filter-group" role="group" aria-label="Prediction risk">
         {['', 'HIGH', 'MEDIUM', 'LOW'].map((cat) => (
           <button
             key={cat || 'ALL'}
             onClick={() => setRiskFilter(cat)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-              riskFilter === cat
-                ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
-                : 'bg-[#111827] border-slate-800 text-slate-400 hover:text-slate-200'
-            }`}
+            className="filter-button capitalize" aria-pressed={riskFilter === cat}
           >
-            {cat || 'All Risks'}
+            {cat ? cat.toLowerCase() : 'All risks'}
           </button>
         ))}
       </div>
@@ -119,53 +98,34 @@ export const PredictionsPage: React.FC = () => {
       ) : predictions.length === 0 ? (
         <EmptyState
           title="No Predictions Available"
-          description="Preprocess a dataset, train a model, and run predictions to view drive-level failure probabilities."
+          description="Preprocess a dataset, train a model, and run predictions to view drive-level model scores."
         />
       ) : (
-        <div className="space-y-3">
-          {predictions.map((p) => (
-            <div
-              key={p.id}
-              className="bg-[#111827] border border-slate-800 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <Link
-                    to={`/drives/${encodeURIComponent(p.serial_number)}`}
-                    className="font-mono text-sm font-bold text-cyan-300 hover:underline"
-                  >
-                    {p.serial_number}
-                  </Link>
-                  <span className="text-xs text-slate-400">{p.model}</span>
-                  <RiskBadge category={p.risk_category} score={p.risk_score} />
-                </div>
-                <p className="text-xs text-slate-300">{p.explanation_text}</p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {(p.top_contributing_features || []).slice(0, 4).map((f: any) => (
-                    <span
-                      key={f.feature}
-                      className="px-2 py-0.5 rounded bg-[#0B1120] border border-slate-800 text-[11px] text-slate-300 font-mono"
-                    >
-                      {f.feature}: {f.observed_value ?? 'N/A'} (SHAP {f.shap_value >= 0 ? '+' : ''}{f.shap_value})
-                    </span>
+        <section className="surface record-list" aria-label="Scored drives">
+          {predictions.map(p => (
+            <article key={p.id} className="record-row prediction-row">
+              <div className="prediction-head">
+                <Link to={'/drives/' + encodeURIComponent(p.serial_number)} className="break-all font-mono text-sm font-bold text-blue-800 hover:underline">{p.serial_number}</Link>
+                <span className="break-words text-xs text-slate-600">{p.model}</span>
+                <RiskBadge category={p.risk_category} />
+                <div><strong className="tabular-nums">{p.risk_score.toFixed(1)} / 100</strong><p className="text-xs text-slate-600">{p.prediction_horizon_days}-day score</p></div>
+              </div>
+              <details className="prediction-explanation">
+                <summary>Score explanation</summary>
+                <p className="mt-2 text-xs text-slate-700">{p.explanation_text}</p>
+                <dl className="mt-2 divide-y divide-slate-200">
+                  {(p.top_contributing_features || []).slice(0,4).map((f: any) => (
+                    <div key={f.feature} className="flex flex-wrap justify-between gap-2 py-1.5 text-xs">
+                      <dt title={f.feature}>{smartLabel(f.feature)}</dt>
+                      <dd className="tabular-nums">Observed {f.observed_value ?? '—'} · SHAP {f.shap_value >= 0 ? '+' : ''}{f.shap_value}</dd>
+                    </div>
                   ))}
-                </div>
-              </div>
-              <div className="shrink-0 flex items-center gap-4">
-                <div className="text-right">
-                  <p className="text-[11px] text-slate-400">Failure Prob ({p.prediction_horizon_days}d)</p>
-                  <p className="text-lg font-bold text-white">{(p.failure_probability * 100).toFixed(1)}%</p>
-                </div>
-                <Link
-                  to={`/drives/${encodeURIComponent(p.serial_number)}`}
-                  className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200"
-                >
-                  Profile
-                </Link>
-              </div>
-            </div>
+                </dl>
+                <Link to={'/drives/' + encodeURIComponent(p.serial_number)} className="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">Inspect drive and full explanation</Link>
+              </details>
+            </article>
           ))}
-        </div>
+        </section>
       )}
     </div>
   );

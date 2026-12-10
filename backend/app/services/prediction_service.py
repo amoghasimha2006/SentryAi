@@ -12,11 +12,11 @@ from app.db.batch_utils import (
     DEFAULT_SQLITE_BATCH_SIZE,
     bulk_insert_in_batches,
     fetch_in_batches,
-    update_in_batches,
 )
 from app.db.models import DatasetProcessingRun, Drive, ModelVersion, Prediction, SystemSetting
 from app.ml.predictor import score_latest_drive_observations
 from app.services.alert_service import generate_alerts_for_predictions
+from app.services.model_artifacts import verified_model_path
 from app.services.recommendation_service import generate_recommendations_for_predictions
 
 logger = logging.getLogger(__name__)
@@ -37,15 +37,22 @@ def run_predictions_for_dataset(
     dataset_id: int,
     model_version: ModelVersion,
     progress_callback: Any = None,
+    commit: bool = True,
 ) -> Dict[str, int]:
     """
     Score all drives in the latest preprocessed dataset using the active ModelVersion,
     persist Prediction records, generate deduplicated alerts and maintenance recommendations.
     """
+    if model_version.dataset_id != dataset_id or model_version.status != "trained":
+        raise ValueError("Select a trained model belonging to this dataset.")
+    artifact = verified_model_path(model_version)
+    if db.query(Prediction.id).filter_by(dataset_id=dataset_id, model_version_id=model_version.id).first():
+        return {"predictions_created": 0, "alerts_created": 0, "recommendations_created": 0}
     proc_run = (
         db.query(DatasetProcessingRun)
         .filter(
             DatasetProcessingRun.dataset_id == dataset_id,
+            DatasetProcessingRun.id == model_version.processing_run_id,
             DatasetProcessingRun.status == "completed",
         )
         .order_by(DatasetProcessingRun.completed_at.desc())
@@ -57,13 +64,14 @@ def run_predictions_for_dataset(
     latest_path = (proc_run.report_json or {}).get("latest_parquet_path")
     target_path = latest_path if latest_path and Path(latest_path).exists() else proc_run.processed_file_path
     df_processed = pd.read_parquet(target_path)
-    thresholds = get_risk_thresholds(db)
+    thresholds = (model_version.metrics_json or {}).get("risk_thresholds") or get_risk_thresholds(db)
 
     scored = score_latest_drive_observations(
-        artifact_path=model_version.artifact_path,
+        artifact_path=str(artifact),
         df_processed=df_processed,
         medium_min=thresholds["medium_min"],
         high_min=thresholds["high_min"],
+        exclude_observed_failures=True,
     )
     if not scored:
         return {"predictions_created": 0, "alerts_created": 0, "recommendations_created": 0}
@@ -79,19 +87,6 @@ def run_predictions_for_dataset(
             batch_size=DEFAULT_SQLITE_BATCH_SIZE,
         )
     }
-
-    # Mark existing latest predictions for these drives as historical in safe batches
-    drive_ids = [d.id for d in drives_map.values()]
-    if drive_ids:
-        update_in_batches(
-            db,
-            Prediction,
-            Prediction.drive_id,
-            drive_ids,
-            {"is_latest": False},
-            batch_size=DEFAULT_SQLITE_BATCH_SIZE,
-            extra_filters=[Prediction.is_latest == True],  # noqa: E712
-        )
 
     now_utc = datetime.now(timezone.utc)
     pred_mappings: List[Dict[str, Any]] = []
@@ -114,13 +109,13 @@ def run_predictions_for_dataset(
                 "top_contributing_features_json": item["top_contributing_features"],
                 "shap_values_json": item["shap_values"],
                 "explanation_text": item["explanation_text"],
+                "observation_metadata_json": item["observation_metadata_json"],
                 "is_latest": True,
                 "created_at": now_utc,
             }
         )
 
     bulk_insert_in_batches(db, Prediction, pred_mappings, batch_size=DEFAULT_SQLITE_BATCH_SIZE)
-    db.commit()
 
     if progress_callback:
         progress_callback(97, "Generating alerts and maintenance recommendations")
@@ -134,11 +129,16 @@ def run_predictions_for_dataset(
         extra_filters=[
             Prediction.is_latest == True,  # noqa: E712
             Prediction.model_version_id == model_version.id,
+            Prediction.dataset_id == dataset_id,
         ],
     )
 
-    alerts_created = generate_alerts_for_predictions(db, new_predictions)
-    recs_created = generate_recommendations_for_predictions(db, new_predictions)
+    alerts_created = generate_alerts_for_predictions(db, new_predictions, commit=False)
+    recs_created = generate_recommendations_for_predictions(
+        db, new_predictions, commit=False, processing_run_id=proc_run.id
+    )
+    if commit:
+        db.commit()
 
     logger.info(
         "Predictions completed: %d predictions, %d alerts, %d recommendations",

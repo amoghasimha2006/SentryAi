@@ -9,7 +9,7 @@ from app.db.batch_utils import (
     fetch_in_batches,
     update_in_batches,
 )
-from app.db.models import Dataset, Drive, Prediction, SmartObservation
+from app.db.models import Dataset, DatasetProcessingRun, Drive, Prediction, ProcessingObservation
 from app.services.alert_service import generate_alerts_for_predictions
 from app.services.dataset_service import _sync_drives_and_observations
 from app.services.recommendation_service import generate_recommendations_for_predictions
@@ -41,6 +41,9 @@ def test_batched_queries_and_sync_exceeding_sqlite_var_limit(tmp_path):
         db.add(ds)
         db.commit()
         db.refresh(ds)
+        processing = DatasetProcessingRun(dataset_id=ds.id, status="completed")
+        db.add(processing)
+        db.commit()
 
         # Pre-seed an existing drive to verify preservation & update
         existing_drive = Drive(
@@ -78,10 +81,11 @@ def test_batched_queries_and_sync_exceeding_sqlite_var_limit(tmp_path):
         )
         df = pd.DataFrame(rows)
 
-        _sync_drives_and_observations(db, ds.id, df)
+        _sync_drives_and_observations(db, ds.id, processing.id, df)
+        db.commit()
 
         assert db.query(Drive).count() == n_drives
-        assert db.query(SmartObservation).count() == n_drives + 1
+        assert db.query(ProcessingObservation).count() == n_drives + 1
         updated_existing = db.query(Drive).filter(Drive.serial_number == "SN_00000").first()
         assert updated_existing is not None
         assert updated_existing.model == "ST12000NM0008"
@@ -114,7 +118,7 @@ def test_batched_queries_and_sync_exceeding_sqlite_var_limit(tmp_path):
         db.commit()
 
         alerts_n = generate_alerts_for_predictions(db, preds)
-        recs_n = generate_recommendations_for_predictions(db, preds)
+        recs_n = generate_recommendations_for_predictions(db, preds, processing_run_id=processing.id)
         assert alerts_n == 600
         assert recs_n == n_drives
 

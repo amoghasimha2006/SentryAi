@@ -50,6 +50,7 @@ export interface ColumnProfile {
 }
 
 export interface DatasetInspection {
+  inspected_sample_rows?: number;
   row_count: number;
   column_count: number;
   missing_values_count: number;
@@ -92,16 +93,31 @@ export interface Dataset {
   created_at: string;
   updated_at: string;
   latest_processing_run?: ProcessingRun | null;
+  training_run_count: number;
+  latest_training_status?: string | null;
+  latest_training_at?: string | null;
+  saved_algorithms: string[];
+  reused_dataset?: boolean;
 }
 
 export interface ModelMetrics {
   accuracy: number;
-  precision: number;
-  recall: number;
-  f1_score: number;
-  roc_auc: number;
-  pr_auc: number;
-  false_alarm_rate: number;
+  precision: number | null;
+  recall: number | null;
+  f1_score: number | null;
+  roc_auc: number | null;
+  pr_auc: number | null;
+  false_alarm_rate: number | null;
+  balanced_accuracy?: number | null;
+  specificity?: number | null;
+  majority_baseline_accuracy?: number | null;
+  average_precision?: number | null;
+  decision_threshold?: number;
+  validation_drives?: number;
+  evaluation_drives?: number;
+  evaluation_set?: 'held_out_test' | 'selection_validation';
+  validation_warning?: string | null;
+  threshold_policy?: string;
   validation_samples?: number;
   validation_positives?: number;
   train_samples?: number;
@@ -138,6 +154,8 @@ export interface TrainingRun {
   recommended_algorithm?: string | null;
   comparison_summary_json: Record<string, any>;
   error_message?: string | null;
+  diagnostics?: { code: string; stage: string; message: string; suggested_action: string; algorithm?: string }[];
+  cache_hit?: boolean;
   started_at: string;
   completed_at?: string | null;
   lgbm_model?: ModelVersion | null;

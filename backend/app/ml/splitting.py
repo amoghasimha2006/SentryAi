@@ -11,6 +11,29 @@ class SplitResult:
     train_df: pd.DataFrame
     val_df: pd.DataFrame
     strategy_description: str
+    test_df: pd.DataFrame | None = None
+
+
+def evaluation_split(df: pd.DataFrame, val_ratio: float) -> SplitResult:
+    holdout = drive_aware_chronological_split(df, val_ratio=val_ratio)
+    # Small cohorts use one holdout for model selection and explicitly label the evaluation accordingly.
+    failure_drives = df.loc[df["target_will_fail"].eq(1), "serial_number"].nunique()
+    healthy_drives = df["serial_number"].nunique() - failure_drives
+    if failure_drives < 10 or healthy_drives < 10 or holdout.val_df.loc[
+        holdout.val_df["target_will_fail"].eq(1), "serial_number"
+    ].nunique() < 2:
+        return holdout
+    try:
+        inner = drive_aware_chronological_split(holdout.train_df, val_ratio=val_ratio)
+    except ValueError:
+        return holdout
+    return SplitResult(
+        inner.train_df, inner.val_df,
+        "Disjoint drive cohorts ordered by last labeled date within each outcome group. "
+        "Validation selects thresholds and models. A separate latest-cohort test reports the metrics. "
+        "Calendar periods may overlap.",
+        test_df=holdout.val_df,
+    )
 
 
 def drive_aware_chronological_split(
@@ -32,6 +55,12 @@ def drive_aware_chronological_split(
     """
     if "serial_number" not in df.columns or "date" not in df.columns:
         raise ValueError("DataFrame must contain 'serial_number' and 'date' columns for drive-aware splitting.")
+
+    df = df.dropna(subset=[target_col])
+    if not (df[target_col] == 1).any():
+        raise ValueError("No positive failure-window labels. Upload telemetry recorded before confirmed failures.")
+    if not (df[target_col] == 0).any():
+        raise ValueError("No negative failure-window labels. Include healthy drives with complete follow-up.")
 
     drive_summary = (
         df.groupby("serial_number", as_index=False)
@@ -59,21 +88,14 @@ def drive_aware_chronological_split(
     train_df = df[df["serial_number"].isin(train_serials)].copy()
     val_df = df[df["serial_number"].isin(val_serials)].copy()
 
-    # Fallback if dataset has only 1 drive total
-    if len(val_df) == 0 or len(train_df) == 0:
-        df_sorted = df.sort_values("date").reset_index(drop=True)
-        cutoff = max(1, int(len(df_sorted) * (1.0 - val_ratio)))
-        train_df = df_sorted.iloc[:cutoff].copy()
-        val_df = df_sorted.iloc[cutoff:].copy()
-        strategy = (
-            "Strict chronological row split (fallback for single-drive dataset; "
-            "earliest records in train, latest records in validation)."
+    if len(pos_drives) < 2 or train_df[target_col].nunique() != 2 or val_df[target_col].nunique() != 2:
+        raise ValueError(
+            "Grouped validation needs distinct failed drives and both outcome classes in each split. "
+            "Upload telemetry with more failed and healthy drives."
         )
-    else:
-        strategy = (
-            f"Drive-aware chronological cohort split ({1.0 - val_ratio:.0%} train / {val_ratio:.0%} validation): "
-            "drives are ordered by last observed date and partitioned with 100% disjoint serial numbers "
-            "between training and validation to prevent same-drive temporal leakage."
-        )
+    strategy = (
+        f"Disjoint drive cohorts, with the latest {val_ratio:.0%} of drives by last labeled date "
+        "within each outcome group held out for validation. Calendar periods may overlap."
+    )
 
     return SplitResult(train_df=train_df, val_df=val_df, strategy_description=strategy)

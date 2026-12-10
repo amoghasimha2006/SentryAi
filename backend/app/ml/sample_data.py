@@ -12,6 +12,7 @@ def generate_backblaze_sample_csv(
     num_days: int = 30,
     failure_drive_count: int = 18,
     seed: int = 42,
+    unconfirmed_degradation_drives: int = 0,
 ) -> str:
     """
     Generate a realistic Backblaze-schema SMART CSV file for local testing and beginner onboarding
@@ -29,6 +30,8 @@ def generate_backblaze_sample_csv(
     start_date = date(2024, 1, 1)
 
     failing_indices = set(rng.choice(num_drives, size=min(failure_drive_count, num_drives), replace=False))
+    unconfirmed_indices = set(index for index in range(num_drives) if index not in failing_indices)
+    unconfirmed_indices = set(sorted(unconfirmed_indices)[:unconfirmed_degradation_drives])
     rows = []
 
     for d_idx in range(num_drives):
@@ -56,9 +59,11 @@ def generate_backblaze_sample_csv(
 
             cur_date = start_date + timedelta(days=day)
             days_left = (fail_day - day) if fail_day is not None else 999
+            if d_idx in unconfirmed_indices:
+                days_left = num_days - day
 
             # Simulate realistic SMART degradation trajectory in the days prior to failure
-            if is_failing and days_left <= 12:
+            if (is_failing or d_idx in unconfirmed_indices) and days_left <= 12:
                 severity = (13 - days_left) / 12.0
                 reallocated += float(rng.poisson(2.5 * severity + 0.3))
                 uncorrectable += float(rng.poisson(1.4 * severity))

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable, List, Sequence, TypeVar
+from typing import Any, Iterable, List, Sequence, TypeVar
 
 from sqlalchemy.orm import Session
 

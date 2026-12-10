@@ -30,7 +30,7 @@ def _write_xls_from_df(df: pd.DataFrame, out_path: Path) -> None:
     wb.save(str(out_path))
 
 
-def test_multiformat_uploads_and_zip_security(tmp_path: Path):
+def test_multiformat_uploads_and_zip_security(tmp_path: Path, monkeypatch):
     os.environ["DATABASE_URL"] = f"sqlite:///{(tmp_path / 'formats.db').as_posix()}"
     os.environ["DATA_DIR"] = str(tmp_path / "data")
     os.environ["UPLOAD_DIR"] = str(tmp_path / "data" / "uploads")
@@ -112,7 +112,7 @@ def test_multiformat_uploads_and_zip_security(tmp_path: Path):
                 files={"files": ("model.joblib", b"fake", "application/octet-stream")},
             )
             assert rej.status_code == 400
-            assert "Upload Trained Model" in rej.json()["detail"]
+            assert "Unsupported file type" in rej.json()["detail"]
 
             # TEST 10a: Reject corrupted ZIP with understandable error
             bad_zip = await client.post(
@@ -122,7 +122,7 @@ def test_multiformat_uploads_and_zip_security(tmp_path: Path):
                 files={"files": ("corrupt.zip", corrupt_zip_path.read_bytes(), "application/zip")},
             )
             assert bad_zip.status_code == 400
-            assert "valid zip" in bad_zip.json()["detail"].lower() or "validation failed" in bad_zip.json()["detail"].lower()
+            assert bad_zip.json()["detail"]["code"] == "DATASET_VALIDATION_FAILED"
 
             # TEST 10b: Reject Zip-Slip path traversal
             evil = await client.post(
@@ -132,7 +132,7 @@ def test_multiformat_uploads_and_zip_security(tmp_path: Path):
                 files={"files": ("evil.zip", evil_zip_path.read_bytes(), "application/zip")},
             )
             assert evil.status_code == 400
-            assert "traversal" in evil.json()["detail"].lower()
+            assert evil.json()["detail"]["code"] == "DATASET_VALIDATION_FAILED"
 
             # TEST 3: Upload normal CSV
             r_csv = await client.post(
@@ -178,18 +178,49 @@ def test_multiformat_uploads_and_zip_security(tmp_path: Path):
             assert len(xls_prev.json()["rows"]) == 5
 
             # TEST 4 & 6: Upload nested ZIP with multiple CSVs without manual extraction
-            r_zip = await client.post(
-                "/api/v1/datasets/upload",
-                headers=headers,
-                data={"name": "Backblaze ZIP Fleet"},
-                files={"files": ("data_Q1_2024.zip", bb_zip_path.read_bytes(), "application/zip")},
-            )
+            from app.api.v1 import datasets as datasets_api
+            real_extract = datasets_api.extract_zip_safely
+            extraction_calls = []
+
+            def count_extraction(*args, **kwargs):
+                extraction_calls.append(1)
+                return real_extract(*args, **kwargs)
+
+            async def upload_archive(filename):
+                return await client.post(
+                    "/api/v1/datasets/upload",
+                    headers=headers,
+                    data={"name": "Backblaze ZIP Fleet"},
+                    files={"files": (filename, bb_zip_path.read_bytes(), "application/zip")},
+                )
+
+            with monkeypatch.context() as patch:
+                patch.setattr(datasets_api, "extract_zip_safely", count_extraction)
+                r_zip, concurrent = await asyncio.gather(upload_archive("data_Q1_2024.zip"), upload_archive("same.zip"))
+            assert len(extraction_calls) == 1
+            assert concurrent.status_code == 201
+            assert concurrent.json()["id"] == r_zip.json()["id"]
             assert r_zip.status_code == 201
             zip_data = r_zip.json()
             assert zip_data["source_format"] == "zip"
             assert zip_data["extracted_csv_count"] == 2
             assert len(zip_data["inspection_summary_json"]["extracted_filenames"]) == 2
             zip_id = zip_data["id"]
+
+            # A renamed copy also reuses the same dataset without extracting the saved ZIP again.
+            with monkeypatch.context() as patch:
+                def unexpected_extraction(*args, **kwargs):
+                    raise AssertionError("A saved archive must be reused before extraction")
+
+                patch.setattr(datasets_api, "extract_zip_safely", unexpected_extraction)
+                reused = await client.post(
+                    "/api/v1/datasets/upload",
+                    headers=headers,
+                    data={"name": "Renamed Backblaze ZIP Fleet"},
+                    files={"files": ("renamed.zip", bb_zip_path.read_bytes(), "application/zip")},
+                )
+                assert reused.status_code == 201, reused.text
+                assert reused.json()["id"] == zip_id
 
             # TEST 7 & 8: Preprocess extracted ZIP dataset & train ML models
             prep = await client.post(
@@ -225,7 +256,7 @@ def test_multiformat_uploads_and_zip_security(tmp_path: Path):
                 headers=headers,
                 files={"file": ("pretrained_model.joblib", joblib_path.read_bytes(), "application/octet-stream")},
             )
-            assert imp.status_code == 201
-            assert imp.json()["algorithm"] == "lightgbm"
+            assert imp.status_code == 415
+            assert "serialized models" in imp.json()["detail"]
 
     asyncio.run(_run())

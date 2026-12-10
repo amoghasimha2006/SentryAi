@@ -1,10 +1,11 @@
 from pathlib import Path
-import pandas as pd
+import joblib
+from sklearn.metrics import accuracy_score, average_precision_score, confusion_matrix
 
 from app.ml.preprocessing import preprocess_backblaze_dataset
 from app.ml.predictor import score_latest_drive_observations
 from app.ml.sample_data import generate_backblaze_sample_csv
-from app.ml.splitting import drive_aware_chronological_split
+from app.ml.splitting import evaluation_split
 from app.ml.training import train_and_evaluate_models
 
 
@@ -29,7 +30,7 @@ def test_full_ml_pipeline_no_leakage(tmp_path: Path):
     assert len(prep.selected_features) >= 8
 
     # Verify drive-aware chronological split has 0 overlapping serial numbers
-    split = drive_aware_chronological_split(prep.dataframe, val_ratio=0.25)
+    split = evaluation_split(prep.dataframe, val_ratio=0.25)
     train_serials = set(split.train_df["serial_number"].unique())
     val_serials = set(split.val_df["serial_number"].unique())
     assert len(train_serials & val_serials) == 0
@@ -53,6 +54,19 @@ def test_full_ml_pipeline_no_leakage(tmp_path: Path):
     assert 0.0 <= lgbm.metrics["roc_auc"] <= 1.0
     assert 0.0 <= lgbm.metrics["pr_auc"] <= 1.0
     assert len(lgbm.global_shap) > 0
+    assert split.test_df is not None
+    assert not set(split.test_df["serial_number"]).intersection(train_serials | val_serials)
+    labels = split.test_df["target_will_fail"].astype(int)
+    for result in (lgbm, rf):
+        bundle = joblib.load(result.artifact_path)
+        assert {"failure", "failure_date", "serial_number", "target_will_fail"}.isdisjoint(bundle["selected_features"])
+        scores = bundle["pipeline"].predict_proba(split.test_df[bundle["selected_features"]])[:, 1]
+        predicted = scores >= result.metrics["decision_threshold"]
+        matrix = dict(zip(("tn", "fp", "fn", "tp"), confusion_matrix(labels, predicted).ravel()))
+        assert result.metrics["evaluation_set"] == "held_out_test"
+        assert result.metrics["confusion_matrix"] == matrix
+        assert result.metrics["accuracy"] == round(accuracy_score(labels, predicted), 4)
+        assert result.metrics["average_precision"] == round(average_precision_score(labels, scores), 4)
 
     # Score latest observations
     scored = score_latest_drive_observations(lgbm.artifact_path, prep.dataframe)

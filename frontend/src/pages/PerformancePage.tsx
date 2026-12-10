@@ -1,27 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { apiRequest } from '../api/client';
+import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { ChartEmpty, ChartLegend, ChartPanel, ChartTooltip, chartAxis, chartColors, lineCursor } from '../components/Charts';
+import { FeatureChart } from '../components/FeatureChart';
+import { useResultScope, useScopedApi } from '../context/ResultScope';
 import { ModelVersion } from '../types';
 import { EmptyState, ErrorBanner, LoadingState } from '../components/StateViews';
+import { averagePrecision } from '../modelMetrics';
+
+
 
 export const PerformancePage: React.FC = () => {
+  const scopedRequest = useScopedApi();
+  const { modelId } = useResultScope();
   const [versions, setVersions] = useState<ModelVersion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiRequest<ModelVersion[]>('/models/versions')
+    scopedRequest<ModelVersion[]>('/models/versions')
       .then(setVersions)
       .catch((err) => setError(err.message || 'Failed to load model metrics.'))
       .finally(() => setLoading(false));
@@ -38,151 +34,131 @@ export const PerformancePage: React.FC = () => {
     );
   }
 
-  const latestLgbm = versions.find((v) => v.algorithm === 'lightgbm') || versions[0];
-  const latestRf = versions.find((v) => v.algorithm === 'random_forest');
-  const active = versions.find((v) => v.is_active) || latestLgbm;
-
-  const comparisonData = [
-    {
-      metric: 'Accuracy',
-      LightGBM: Number(((latestLgbm?.metrics_json.accuracy || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.accuracy || 0) * 100).toFixed(1)),
-    },
-    {
-      metric: 'Precision',
-      LightGBM: Number(((latestLgbm?.metrics_json.precision || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.precision || 0) * 100).toFixed(1)),
-    },
-    {
-      metric: 'Recall',
-      LightGBM: Number(((latestLgbm?.metrics_json.recall || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.recall || 0) * 100).toFixed(1)),
-    },
-    {
-      metric: 'F1-Score',
-      LightGBM: Number(((latestLgbm?.metrics_json.f1_score || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.f1_score || 0) * 100).toFixed(1)),
-    },
-    {
-      metric: 'ROC-AUC',
-      LightGBM: Number(((latestLgbm?.metrics_json.roc_auc || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.roc_auc || 0) * 100).toFixed(1)),
-    },
-    {
-      metric: 'PR-AUC',
-      LightGBM: Number(((latestLgbm?.metrics_json.pr_auc || 0) * 100).toFixed(1)),
-      RandomForest: Number(((latestRf?.metrics_json.pr_auc || 0) * 100).toFixed(1)),
-    },
-  ];
-
-  const cm = active.metrics_json.confusion_matrix || { tn: 0, fp: 0, fn: 0, tp: 0 };
-
+  const latestLgbm = versions.find(model => model.algorithm === 'lightgbm');
+  const latestRf = versions.find(model => model.algorithm === 'random_forest');
+  const active = versions.find(model => model.id === modelId) ?? versions[0];
+  const percent = (value?: number | null, digits = 1) => value == null ? null : Number((value * 100).toFixed(digits));
+  const display = (value?: number | null) => value == null ? 'Unavailable' : `${percent(value)}%`;
+  const labels = {
+    accuracy: 'Accuracy',
+    balanced_accuracy: 'Balanced accuracy',
+    precision: 'Precision',
+    recall: 'Recall',
+    f1_score: 'F1',
+    roc_auc: 'ROC-AUC',
+    average_precision: 'Average precision',
+    specificity: 'Specificity',
+    false_alarm_rate: 'False positive rate',
+  } as const;
+  const comparisonData = (Object.keys(labels) as Array<keyof typeof labels>).map(metric => ({
+    metric: labels[metric],
+    LightGBM: metric === 'average_precision' ? percent(averagePrecision(latestLgbm?.metrics_json), 2) : percent(latestLgbm?.metrics_json[metric]),
+    RandomForest: metric === 'average_precision' ? percent(averagePrecision(latestRf?.metrics_json), 2) : percent(latestRf?.metrics_json[metric]),
+  }));
+  const me = active.metrics_json;
+  const cm = me.confusion_matrix;
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Model Performance &amp; Explainability</h1>
-        <p className="text-sm text-slate-400 mt-0.5">
-          Active Model: <span className="text-cyan-300 font-semibold">{active.name}</span> • {active.validation_strategy}
-        </p>
-      </div>
+    <div className="page performance-page">
+      <header className="page-header">
+        <div><h1>Model performance</h1><p>{active.name} · {active.validation_strategy}</p></div>
+      </header>
 
-      {/* Comparison & Confusion Matrix */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-200 mb-4">LightGBM vs Random Forest (%)</h2>
-          <div className="h-72">
+      <dl className="evaluation-strip surface">
+        <div><dt>Evaluation cohort</dt><dd>{me.evaluation_set === 'held_out_test' ? 'Held-out test' : 'Selection validation'}</dd></div>
+        <div><dt>Observations</dt><dd>{me.validation_samples?.toLocaleString() ?? 'Unavailable'}</dd></div>
+        <div><dt>Positive observations</dt><dd>{me.validation_positives?.toLocaleString() ?? 'Unavailable'}</dd></div>
+        <div><dt>Drives</dt><dd>{me.evaluation_drives ?? me.validation_drives ?? 'Unavailable'}</dd></div>
+        <div><dt>Majority-class accuracy</dt><dd>{display(me.majority_baseline_accuracy)}</dd></div>
+        <div><dt>High-risk cutoff</dt><dd>{display(me.decision_threshold)}</dd></div>
+      </dl>
+      {(me.evaluation_set === 'selection_validation' || me.validation_warning || me.majority_baseline_accuracy == null) && (
+        <div className="notice space-y-1">
+          {me.evaluation_set === 'selection_validation' && <p>Model and cutoff selection used this cohort. An independent test estimate is unavailable.</p>}
+          {me.validation_warning && <p>{me.validation_warning}</p>}
+          {me.majority_baseline_accuracy == null && <p>This historical run predates corrected evaluation. Retrain for updated metrics.</p>}
+        </div>
+      )}
+
+      <div className="split-wide">
+        <ChartPanel title="Model comparison" description="Compare the same evaluation metrics for each trained model. Missing values are marked unavailable below.">
+          <ChartLegend items={[
+            ...(latestLgbm ? [{ name: 'LightGBM', color: chartColors.blue }] : []),
+            ...(latestRf ? [{ name: 'Random Forest', color: chartColors.violet }] : []),
+          ]} />
+          <div className="chart-stage h-[335px]">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={comparisonData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="metric" stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 100]} stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-                <Legend />
-                <Bar dataKey="LightGBM" fill="#06b6d4" radius={[4, 4, 0, 0]} />
-                {latestRf && <Bar dataKey="RandomForest" fill="#6366f1" radius={[4, 4, 0, 0]} />}
+              <BarChart data={comparisonData} layout="vertical" accessibilityLayer margin={{ right: 16 }}>
+                <CartesianGrid stroke={chartColors.grid} horizontal={false} />
+                <XAxis type="number" domain={[0, 100]} unit="%" {...chartAxis} />
+                <YAxis type="category" dataKey="metric" width={114} {...chartAxis} />
+                <Tooltip cursor={false} content={<ChartTooltip unit="%" />} />
+                {latestLgbm && <Bar dataKey="LightGBM" fill={chartColors.blue} maxBarSize={10} radius={[0,3,3,0]} isAnimationActive={false} />}
+                {latestRf && <Bar dataKey="RandomForest" name="Random Forest" fill={chartColors.violet} maxBarSize={10} radius={[0,3,3,0]} isAnimationActive={false} />}
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+          <details className="mt-2 text-xs">
+            <summary className="cursor-pointer font-semibold text-blue-700">Read exact comparison values</summary>
+            <table className="mt-2 w-full text-left">
+              <thead><tr><th>Metric</th>{latestLgbm && <th>LightGBM</th>}{latestRf && <th>Random Forest</th>}</tr></thead>
+              <tbody>{comparisonData.map(row => (
+                <tr key={row.metric} className="border-t border-slate-200">
+                  <th className="py-1.5">{row.metric}</th>
+                  {latestLgbm && <td>{row.LightGBM == null ? 'Unavailable' : row.LightGBM + '%'}</td>}
+                  {latestRf && <td>{row.RandomForest == null ? 'Unavailable' : row.RandomForest + '%'}</td>}
+                </tr>
+              ))}</tbody>
+            </table>
+          </details>
+        </ChartPanel>
 
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5 space-y-4">
-          <h2 className="text-sm font-semibold text-slate-200">Confusion Matrix ({active.algorithm.toUpperCase()})</h2>
-          <div className="grid grid-cols-2 gap-3 text-center">
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-5">
-              <p className="text-xs text-slate-400">True Negative (Healthy)</p>
-              <p className="text-2xl font-bold text-emerald-400 mt-1">{cm.tn}</p>
-            </div>
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-5">
-              <p className="text-xs text-slate-400">False Positive (False Alarm)</p>
-              <p className="text-2xl font-bold text-amber-400 mt-1">{cm.fp}</p>
-            </div>
-            <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-5">
-              <p className="text-xs text-slate-400">False Negative (Missed Failure)</p>
-              <p className="text-2xl font-bold text-rose-400 mt-1">{cm.fn}</p>
-            </div>
-            <div className="bg-cyan-500/10 border border-cyan-500/30 rounded-xl p-5">
-              <p className="text-xs text-slate-400">True Positive (Caught Failure)</p>
-              <p className="text-2xl font-bold text-cyan-300 mt-1">{cm.tp}</p>
-            </div>
-          </div>
-          <p className="text-xs text-slate-400">
-            False-Alarm Rate: <span className="text-slate-200 font-semibold">{((active.metrics_json.false_alarm_rate || 0) * 100).toFixed(2)}%</span>
-          </p>
-        </div>
+        <ChartPanel title="Confusion matrix" description={'Counts of evaluated observations · ' + active.algorithm.replace(/_/g, ' ')}>
+          <table className="matrix">
+            <thead><tr><th scope="col">Actual ↓ / Predicted →</th><th scope="col">Healthy</th><th scope="col">Failure</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Healthy</th><td className="matrix-correct"><strong>{cm?.tn ?? '—'}</strong><small>True negative</small></td><td className="matrix-alert"><strong>{cm?.fp ?? '—'}</strong><small>False alarm</small></td></tr>
+              <tr><th scope="row">Failure</th><td className="matrix-alert"><strong>{cm?.fn ?? '—'}</strong><small>Missed failure</small></td><td className="matrix-correct"><strong>{cm?.tp ?? '—'}</strong><small>Detected failure</small></td></tr>
+            </tbody>
+          </table>
+          <p className="mt-3 text-sm text-slate-600">False-alarm rate <strong className="ml-1 text-slate-900">{display(me.false_alarm_rate)}</strong></p>
+        </ChartPanel>
       </div>
 
-      {/* ROC & PR Curves */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-200 mb-4">
-            ROC Curve (AUC = {(active.metrics_json.roc_auc || 0).toFixed(4)})
-          </h2>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={active.metrics_json.roc_curve || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="fpr" type="number" domain={[0, 1]} stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 1]} stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-                <Line type="monotone" dataKey="tpr" name="TPR" stroke="#06b6d4" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-          <h2 className="text-sm font-semibold text-slate-200 mb-4">
-            Precision-Recall Curve (PR-AUC = {(active.metrics_json.pr_auc || 0).toFixed(4)})
-          </h2>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={active.metrics_json.pr_curve || []}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-                <XAxis dataKey="recall" type="number" domain={[0, 1]} stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <YAxis domain={[0, 1]} stroke="#94A3B8" tick={{ fontSize: 11 }} />
-                <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-                <Line type="monotone" dataKey="precision" name="Precision" stroke="#10b981" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+      <div className="split-equal">
+        <EvaluationCurve title="ROC curve" description={'AUC ' + (me.roc_auc?.toFixed(4) ?? 'unavailable')}
+          points={me.roc_curve ?? []} x="fpr" y="tpr" xLabel="False-positive rate" yLabel="True-positive rate" color={chartColors.blue} />
+        <EvaluationCurve title="Precision–recall curve" description={'Average precision ' + (averagePrecision(me)?.toFixed(4) ?? 'unavailable')}
+          points={me.pr_curve ?? []} x="recall" y="precision" xLabel="Recall" yLabel="Precision" color={chartColors.violet} />
       </div>
 
-      {/* Global SHAP Importance */}
-      <div className="bg-[#111827] border border-slate-800 rounded-xl p-5">
-        <h2 className="text-sm font-semibold text-slate-200 mb-4">Global SHAP Feature Importance</h2>
-        <div className="h-72">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={(active.global_shap_json || []).slice(0, 10)} layout="vertical" margin={{ left: 40 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
-              <XAxis type="number" stroke="#94A3B8" tick={{ fontSize: 11 }} />
-              <YAxis dataKey="feature" type="category" stroke="#94A3B8" tick={{ fontSize: 11 }} width={140} />
-              <Tooltip contentStyle={{ backgroundColor: '#0B1120', borderColor: '#1E293B', color: '#F8FAFC' }} />
-              <Bar dataKey="normalized_pct" name="Global SHAP Share (%)" fill="#06b6d4" radius={[0, 4, 4, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      <FeatureChart title="Global SHAP feature importance" description="How much each feature influenced model outputs across evaluated observations."
+        values={active.global_shap_json?.slice(0, 10) ?? []} />
     </div>
   );
 };
+
+function EvaluationCurve({ title, description, points, x, y, xLabel, yLabel, color }: {
+  title: string; description: string; points: object[]; x: string; y: string; xLabel: string; yLabel: string; color: string;
+}) {
+  return (
+    <ChartPanel title={title} description={description}>
+      {points.length ? (
+        <>
+          <p className="text-xs font-medium text-slate-600">{yLabel}</p>
+          <div className="chart-stage h-[225px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={points} accessibilityLayer margin={{ top: 7, right: 13 }}>
+                <CartesianGrid stroke={chartColors.grid} vertical={false} />
+                <XAxis type="number" dataKey={x} domain={[0, 1]} {...chartAxis} />
+                <YAxis type="number" domain={[0, 1]} width={39} {...chartAxis} />
+                <Tooltip cursor={lineCursor} content={<ChartTooltip labelFor={value => xLabel + ' ' + value} />} />
+                <Line type="linear" dataKey={y} name={yLabel} stroke={color} strokeWidth={2.5} dot={false} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="text-center text-xs font-medium text-slate-600">{xLabel}</p>
+        </>
+      ) : <ChartEmpty>Curve data is unavailable for the selected model.</ChartEmpty>}
+    </ChartPanel>
+  );
+}

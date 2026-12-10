@@ -50,13 +50,17 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   let data: any = null;
   try {
     data = await res.json();
-  } catch {
-    data = null;
+  } catch (error) {
+    if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+    if (res.ok) throw new ApiError(res.status, 'The server returned an unreadable response.');
   }
 
   if (!res.ok) {
     const detail = data?.detail || res.statusText || 'Request failed';
-    throw new ApiError(res.status, typeof detail === 'string' ? detail : JSON.stringify(detail));
+    const message = typeof detail === 'string' ? detail : detail?.message
+      ? [detail.message, detail.suggested_action].filter(Boolean).join(' ')
+      : JSON.stringify(detail);
+    throw new ApiError(res.status, message);
   }
 
   return data as T;

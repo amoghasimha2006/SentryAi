@@ -17,8 +17,9 @@ from app.db.batch_utils import (
     bulk_update_in_batches,
     fetch_in_batches,
 )
-from app.db.models import Dataset, DatasetProcessingRun, Drive, SmartObservation
+from app.db.models import Dataset, DatasetProcessingRun, Drive, ProcessingObservation
 from app.db.session import SessionLocal
+from app.ml.fingerprints import dataset_digest
 from app.ml.preprocessing import preprocess_backblaze_dataset
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ def _safe_float(val: Any) -> float | None:
         return None
 
 
-def _sync_drives_and_observations(db: Session, dataset_id: int, df: pd.DataFrame) -> None:
+def _sync_drives_and_observations(db: Session, dataset_id: int, processing_run_id: int, df: pd.DataFrame) -> None:
     """Upsert Drive records and bulk-insert SmartObservation rows for UI monitoring."""
     if len(df) == 0:
         return
@@ -136,7 +137,6 @@ def _sync_drives_and_observations(db: Session, dataset_id: int, df: pd.DataFrame
         bulk_update_in_batches(db, Drive, to_update, batch_size=DEFAULT_SQLITE_BATCH_SIZE)
     if to_insert:
         bulk_insert_in_batches(db, Drive, to_insert, batch_size=DEFAULT_SQLITE_BATCH_SIZE)
-    db.commit()
 
     # Refresh drive IDs in safe batches
     drive_id_map = {
@@ -150,16 +150,11 @@ def _sync_drives_and_observations(db: Session, dataset_id: int, df: pd.DataFrame
         )
     }
 
-    # Replace observations for this dataset cleanly
-    db.query(SmartObservation).filter(SmartObservation.dataset_id == dataset_id).delete(synchronize_session=False)
-    db.commit()
-
-    # Keep up to last 45 observations per drive in SQLite/Postgres for fast UI charts (full history stays in Parquet)
-    obs_df = df.sort_values(["serial_number", "date"]).groupby("serial_number", as_index=False).tail(45)
+    # The compact snapshot indexes inventory. Drive history is read from the run's Parquet file.
+    obs_df = df
     smart_cols = [c for c in obs_df.columns if c.startswith("smart_") and not c.endswith(("_delta1", "_roll3_mean"))]
 
     batch: List[Dict[str, Any]] = []
-    inserted_since_commit = 0
     for row in obs_df.to_dict(orient="records"):
         serial = str(row["serial_number"])
         d_id = drive_id_map.get(serial)
@@ -177,6 +172,7 @@ def _sync_drives_and_observations(db: Session, dataset_id: int, df: pd.DataFrame
             {
                 "drive_id": d_id,
                 "dataset_id": dataset_id,
+                "processing_run_id": processing_run_id,
                 "observed_date": obs_date,
                 "failure": int(row["failure"]),
                 "smart_5_raw": _safe_float(row.get("smart_5_raw")),
@@ -187,27 +183,27 @@ def _sync_drives_and_observations(db: Session, dataset_id: int, df: pd.DataFrame
                 "smart_197_raw": _safe_float(row.get("smart_197_raw")),
                 "smart_198_raw": _safe_float(row.get("smart_198_raw")),
                 "smart_attributes_json": attrs,
+                "drive_metadata_json": {
+                    "model": str(row["model"]), "capacity_bytes": _safe_float(row.get("capacity_bytes")),
+                    **{key: str(row[key]) if key in row and pd.notna(row[key]) else None
+                       for key in ("datacenter", "cluster_id", "pod_id")},
+                    "pod_slot_num": _safe_float(row.get("pod_slot_num")),
+                },
             }
         )
         if len(batch) >= DEFAULT_SQLITE_BATCH_SIZE:
-            db.bulk_insert_mappings(SmartObservation, batch)
-            inserted_since_commit += len(batch)
+            db.bulk_insert_mappings(ProcessingObservation, batch)
             batch.clear()
-            if inserted_since_commit >= 5000:
-                db.commit()
-                inserted_since_commit = 0
 
     if batch:
-        db.bulk_insert_mappings(SmartObservation, batch)
-        batch.clear()
-    db.commit()
+        db.bulk_insert_mappings(ProcessingObservation, batch)
 
 
 def execute_preprocessing_sync(
     dataset_id: int,
     run_id: int,
     prediction_horizon_days: int = 14,
-    missing_strategy: str = "causal_ffill",
+    missing_strategy: str = "median",
     missing_threshold: float = 0.60,
     drop_duplicates: bool = True,
     selected_sheet: str | None = None,
@@ -230,7 +226,7 @@ def execute_preprocessing_sync(
             run.current_stage = f"{stage} ({chunks} chunks)" if chunks else stage
             db.commit()
 
-        out_parquet = str(Path(settings.PROCESSED_DIR) / f"dataset_{dataset.id}.parquet")
+        out_parquet = str(Path(settings.PROCESSED_DIR) / f"dataset_{dataset.id}_run_{run.id}.parquet")
         sheet_to_use = selected_sheet or dataset.selected_sheet
         result = preprocess_backblaze_dataset(
             file_paths=list(dataset.file_paths_json),
@@ -248,9 +244,15 @@ def execute_preprocessing_sync(
         run.progress_pct = 95
         db.commit()
         latest_df = pd.read_parquet(result.latest_path)
-        _sync_drives_and_observations(db, dataset.id, latest_df)
+        _sync_drives_and_observations(db, dataset.id, run.id, latest_df)
 
         rep = result.report
+        rep["dataset_fingerprint"] = dataset.canonical_fingerprint or dataset_digest(dataset.file_paths_json, sheet_to_use)
+        rep["observation_snapshot_version"] = 1
+        rep["preprocessing_config"] = {
+            "missing_strategy": missing_strategy, "missing_threshold": missing_threshold,
+            "drop_duplicates": drop_duplicates, "selected_sheet": sheet_to_use, "chunk_size": chunk_size,
+        }
         run.status = "completed"
         run.progress_pct = 100
         run.current_stage = "Completed"
@@ -282,12 +284,16 @@ def execute_preprocessing_sync(
         db.rollback()
         dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
         run = db.query(DatasetProcessingRun).filter(DatasetProcessingRun.id == run_id).first()
+        message = str(exc) if isinstance(exc, ValueError) and str(exc).startswith((
+            "Invalid or missing observation date", "Failure labels must", "No usable telemetry",
+            "Uploaded dataset is missing", "No dataset files",
+        )) else "Preprocessing could not finish. Check the source files and available disk space, then retry."
         if dataset:
             dataset.status = "failed"
-            dataset.error_message = str(exc)
+            dataset.error_message = message
         if run:
             run.status = "failed"
-            run.error_message = str(exc)
+            run.error_message = message
             run.completed_at = datetime.now(timezone.utc)
         db.commit()
     finally:
