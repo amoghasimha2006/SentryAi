@@ -23,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { EmptyState, ErrorBanner, LoadingState } from './StateViews';
 import { useResultScope } from '../context/ResultScope';
 import { RemoveDatasetDialog } from './RemoveDatasetDialog';
+import { OverviewShell } from './OverviewShell';
 import type { Dataset } from '../types';
 
 const NAV_GROUPS = [
@@ -143,6 +144,22 @@ export const Layout: React.FC = () => {
     </div>
   );
 
+  const page = scoped && !dataset ? (scope.loading
+      ? <LoadingState message="Loading datasets…" />
+      : <EmptyState title="No dataset selected" description="Load a sample or upload telemetry on the Datasets page." action={<NavLink className="button-primary" to="/datasets">Open datasets</NavLink>} />
+    ) : <Suspense key={outletKey} fallback={<LoadingState message="Loading page…" />}><Outlet /></Suspense>;
+  const removeDialog = deleteCandidate && <RemoveDatasetDialog dataset={deleteCandidate} onClose={() => setDeleteCandidate(null)} onRemoved={scope.refresh} />;
+
+  if (pathname === '/') {
+    return (
+      <OverviewShell health={health} user={user} onLogout={handleLogout} onRemoveDataset={setDeleteCandidate}>
+        {scope.error && <div className="so-state"><ErrorBanner message={scope.error} /></div>}
+        {page}
+        {removeDialog}
+      </OverviewShell>
+    );
+  }
+
   return (
     <div className="workspace flex">
       <a href="#workspace-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[60] focus:bg-white focus:p-2">Skip to content</a>
@@ -225,12 +242,9 @@ export const Layout: React.FC = () => {
               {!run && <p className="scope-note">No training runs yet</p>}
             </section>
           )}
-          {scoped && !dataset ? (scope.loading
-            ? <LoadingState message="Loading datasets…" />
-            : <EmptyState title="No dataset selected" description="Load a sample or upload telemetry on the Datasets page." action={<NavLink className="button-primary" to="/datasets">Open datasets</NavLink>} />
-          ) : <Suspense key={outletKey} fallback={<LoadingState message="Loading page…" />}><Outlet /></Suspense>}
+          {page}
         </main>
-        {deleteCandidate && <RemoveDatasetDialog dataset={deleteCandidate} onClose={() => setDeleteCandidate(null)} onRemoved={scope.refresh} />}
+        {removeDialog}
       </div>
     </div>
   );
